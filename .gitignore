@@ -1,0 +1,21 @@
+# build intermediates
+build/
+app/apk/
+out/
+__pycache__/
+*.pyc
+
+# local toolchain / firmware dumps (never commit)
+toolchain/
+app/toolchain/
+firmware/*.vdex
+firmware/*.jar
+firmware/*.apk
+apks/
+
+# IDE / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
