@@ -1,0 +1,222 @@
+package com.bms.monitor;
+
+import android.app.Activity;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.view.Gravity;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+
+import java.io.File;
+import java.util.ArrayList;
+import java.util.Locale;
+
+/** 单条历史充电记录详情：摘要 + 两幅曲线（SOC 纵轴固定 0–100）。 */
+public class HistoryDetailActivity extends Activity {
+
+    private static final int C_SOC = Ui.PRIMARY;
+    private static final int C_PWR = Color.rgb(245, 181, 107);
+    private static final int C_TMAX = Color.rgb(242, 139, 130);
+    private static final int C_TMIN = Color.rgb(138, 180, 248);
+    private static final int C_CURR = Color.rgb(197, 138, 249);
+
+    private boolean landscape = true;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        String path = getIntent() == null ? null : getIntent().getStringExtra("path");
+        if (path == null) {
+            java.util.ArrayList<ChargeStore.Session> list = BmsData.get(this).charge.listHistory();
+            if (!list.isEmpty()) path = list.get(0).file.getAbsolutePath();
+        }
+        if (path == null) {
+            finish();
+            return;
+        }
+        ChargeStore.Session s = ChargeStore.parseSession(new File(path));
+        if (s == null) {
+            finish();
+            return;
+        }
+        ArrayList<ChargeStore.Pt> pts = ChargeStore.readPoints(new File(path));
+        setContentView(buildUi(s, pts));
+    }
+
+    private View buildUi(ChargeStore.Session s, ArrayList<ChargeStore.Pt> pts) {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Ui.BG);
+        root.setPadding(Ui.dp(this, landscape ? 16 : 18), Ui.dp(this, 10), Ui.dp(this, landscape ? 16 : 18), Ui.dp(this, 10));
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+
+        TextView back = Ui.button(this, "‹", false, 12);
+        back.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 22);
+        back.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                finish();
+            }
+        });
+        header.addView(back, new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 40)));
+
+        TextView title = Ui.text(this, "充电记录", 22, Ui.TEXT, true);
+        title.setPadding(Ui.dp(this, 12), 0, 0, 0);
+        header.addView(title);
+
+        TextView tag = Ui.text(this, s.auto ? "自动记录" : "手动记录", 12, Ui.PRIMARY, true);
+        tag.setGravity(Gravity.END);
+        header.addView(tag, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        root.addView(header);
+
+        // 时间范围
+        java.text.SimpleDateFormat df = new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US);
+        TextView time = Ui.text(this, df.format(new java.util.Date(s.startMs)) + "  –  "
+                + new java.text.SimpleDateFormat("HH:mm", Locale.US).format(new java.util.Date(s.endMs)), 13, Ui.TEXT2, false);
+        time.setPadding(Ui.dp(this, 4), Ui.dp(this, 8), 0, Ui.dp(this, 6));
+        root.addView(time);
+
+        // 摘要卡片
+        String[][] metrics = new String[][]{
+                {"时长", HistoryActivity.fmtDur(s.durationSec())},
+                {"SOC 变化", Float.isNaN(s.startSoc) || Float.isNaN(s.endSoc) ? "—"
+                        : String.format(Locale.US, "%.1f%% → %.1f%%", s.startSoc, s.endSoc)},
+                {"充入电量", String.format(Locale.US, "%.2f kWh", s.energyKwh)},
+                {"平均功率", String.format(Locale.US, "%.2f kW", s.avgPowerKw())},
+                {"峰值功率", String.format(Locale.US, "%.2f kW", s.maxPwr)},
+                {"最高温度", Float.isNaN(s.startTmax) || Float.isNaN(s.endTmax) ? "—"
+                        : String.format(Locale.US, "%.0f → %.0f ℃", s.startTmax, s.endTmax)},
+        };
+        LinearLayout sumCard = Ui.card(this, 20, 14, 12);
+        if (landscape) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            for (String[] m : metrics) row.addView(metricCell(m[1], m[0]), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            sumCard.addView(row);
+        } else {
+            for (int r = 0; r < 2; r++) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                if (r > 0) row.setPadding(0, Ui.dp(this, 10), 0, 0);
+                for (int c = 0; c < 3; c++) {
+                    String[] m = metrics[r * 3 + c];
+                    row.addView(metricCell(m[1], m[0]), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                }
+                sumCard.addView(row);
+            }
+        }
+        root.addView(sumCard);
+
+        if (pts.isEmpty()) {
+            TextView empty = Ui.text(this, "这条记录没有采样点", 15, Ui.TEXT3, false);
+            empty.setGravity(Gravity.CENTER);
+            root.addView(empty, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            return root;
+        }
+
+        int n = pts.size();
+        long[] ts = new long[n];
+        float[] soc = new float[n], pwr = new float[n], tmax = new float[n], tmin = new float[n], curr = new float[n];
+        for (int i = 0; i < n; i++) {
+            ChargeStore.Pt p = pts.get(i);
+            ts[i] = p.t;
+            soc[i] = p.soc;
+            pwr[i] = p.pwr;
+            tmax[i] = p.tmax;
+            tmin[i] = p.tmin;
+            curr[i] = p.curr;
+        }
+
+        if (landscape) {
+            LinearLayout cols = new LinearLayout(this);
+            cols.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            clp.topMargin = Ui.dp(this, 12);
+
+            LinearLayout c1 = new LinearLayout(this);
+            c1.setOrientation(LinearLayout.VERTICAL);
+            c1.addView(sectionTitle("电量 SOC（%）· 充电功率（kW）", false));
+            LineChartView chart1 = makeChart();
+            chart1.setAxisRange(0, 0, 100);
+            chart1.setData(ts,
+                    new LineChartView.Series("SOC %", C_SOC, 0, soc),
+                    new LineChartView.Series("功率 kW", C_PWR, 1, pwr));
+            c1.addView(chart1, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            cols.addView(c1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+            LinearLayout c2 = new LinearLayout(this);
+            c2.setOrientation(LinearLayout.VERTICAL);
+            c2.setPadding(Ui.dp(this, 12), 0, 0, 0);
+            c2.addView(sectionTitle("电池温度（℃）· 电流（A）", false));
+            LineChartView chart2 = makeChart();
+            chart2.setData(ts,
+                    new LineChartView.Series("最高温 ℃", C_TMAX, 0, tmax),
+                    new LineChartView.Series("最低温 ℃", C_TMIN, 0, tmin),
+                    new LineChartView.Series("电流 A", C_CURR, 1, curr));
+            c2.addView(chart2, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            cols.addView(c2, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+
+            root.addView(cols, clp);
+        } else {
+            ScrollView sv = new ScrollView(this);
+            LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            slp.topMargin = Ui.dp(this, 4);
+            LinearLayout content = new LinearLayout(this);
+            content.setOrientation(LinearLayout.VERTICAL);
+
+            content.addView(sectionTitle("电量 SOC（%）· 充电功率（kW）", true));
+            LineChartView chart1 = makeChart();
+            chart1.setAxisRange(0, 0, 100);
+            chart1.setData(ts,
+                    new LineChartView.Series("SOC %", C_SOC, 0, soc),
+                    new LineChartView.Series("功率 kW", C_PWR, 1, pwr));
+            content.addView(chart1, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 230)));
+
+            content.addView(sectionTitle("电池温度（℃）· 电流（A）", true));
+            LineChartView chart2 = makeChart();
+            chart2.setData(ts,
+                    new LineChartView.Series("最高温 ℃", C_TMAX, 0, tmax),
+                    new LineChartView.Series("最低温 ℃", C_TMIN, 0, tmin),
+                    new LineChartView.Series("电流 A", C_CURR, 1, curr));
+            content.addView(chart2, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 230)));
+
+            sv.addView(content, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            root.addView(sv, slp);
+        }
+        return root;
+    }
+
+    private View metricCell(String value, String label) {
+        LinearLayout cell = new LinearLayout(this);
+        cell.setOrientation(LinearLayout.VERTICAL);
+        TextView l = Ui.text(this, label, 11, Ui.TEXT3, false);
+        cell.addView(l);
+        TextView v = Ui.text(this, value, landscape ? 16 : 15, Ui.TEXT, true);
+        v.setSingleLine(true);
+        v.setPadding(0, Ui.dp(this, 2), 0, 0);
+        cell.addView(v);
+        return cell;
+    }
+
+    private TextView sectionTitle(String text, boolean topMargin) {
+        TextView t = Ui.text(this, text, 13, Ui.PRIMARY, true);
+        if (topMargin) t.setPadding(Ui.dp(this, 2), Ui.dp(this, 14), 0, Ui.dp(this, 6));
+        else t.setPadding(Ui.dp(this, 2), 0, 0, Ui.dp(this, 6));
+        return t;
+    }
+
+    private LineChartView makeChart() {
+        LineChartView c = new LineChartView(this);
+        c.setBackground(Ui.round(this, Ui.SURFACE, 20));
+        c.setEmptyText("无曲线数据");
+        return c;
+    }
+}

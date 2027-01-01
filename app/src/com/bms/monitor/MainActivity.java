@@ -3,9 +3,8 @@ package com.bms.monitor;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.graphics.Color;
+import android.content.res.Configuration;
 import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.os.Handler;
 import android.util.TypedValue;
@@ -13,22 +12,14 @@ import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.Locale;
 
-/** 首页：电耗为主卡片（电流/电压/电池温度以小字置于电耗下方），时速为第二张卡片，两张卡片可长按拖拽交换。 */
+/** 首页（扁平 Material 风格）：电耗主卡片（电流/电压/电池温度小字置于下方）+ 时速卡片，横竖屏自适应，长按拖拽交换。 */
 public class MainActivity extends Activity {
-
-    private static final int C_BG = Color.rgb(14, 17, 22);
-    private static final int C_CARD = Color.rgb(26, 34, 48);
-    private static final int C_BORDER = Color.rgb(43, 54, 72);
-    private static final int C_ACCENT = Color.rgb(51, 214, 200);
-    private static final int C_LABEL = Color.rgb(154, 164, 178);
-    private static final int C_WHITE = Color.rgb(240, 244, 250);
 
     private static final int M_KWH = 0, M_SPEED = 1;
     private static final int CARD_COUNT = 2;
@@ -49,10 +40,12 @@ public class MainActivity extends Activity {
     private TextView statusView;
     private final Card[] cards = new Card[CARD_COUNT];
     private final View[] slotViews = new View[CARD_COUNT];
+    private final LinearLayout.LayoutParams[] slotLp = new LinearLayout.LayoutParams[CARD_COUNT];
     private final int[] order = new int[]{0, 1};
     private final int[] loc = new int[2];
     private int dragSlot = -1;
     private boolean hintShown = false;
+    private boolean landscape = true;
 
     private final Runnable loop = new Runnable() {
         @Override
@@ -66,124 +59,115 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         data = BmsData.get(this);
+        landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
         loadOrder();
         setContentView(buildUi());
     }
 
     private View buildUi() {
-        int pad = dp(14);
+        int pad = Ui.dp(this, landscape ? 16 : 18);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(C_BG);
-        root.setPadding(pad, dp(8), pad, dp(10));
+        root.setBackgroundColor(Ui.BG);
+        root.setPadding(pad, Ui.dp(this, 8), pad, Ui.dp(this, 10));
 
-        // 仅保留右上角更新时间，不显示标题与只读标识
-        statusView = new TextView(this);
-        statusView.setTextColor(C_LABEL);
-        statusView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        statusView = Ui.text(this, "", 12, Ui.TEXT3, false);
         statusView.setGravity(Gravity.END);
         root.addView(statusView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 上下两张主卡片：上=电耗（含小字小项），下=时速
         LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        glp.topMargin = dp(4);
+        LinearLayout.LayoutParams glp = landscape
+                ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+                : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        glp.topMargin = Ui.dp(this, 2);
         for (int i = 0; i < CARD_COUNT; i++) {
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-            if (i > 0) lp.topMargin = dp(8);
+            LinearLayout.LayoutParams lp = landscape
+                    ? new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+                    : new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = i > 0 ? Ui.dp(this, landscape ? 10 : 14) : 0;
+            slotLp[i] = lp;
             grid.addView(makeSlot(i), lp);
         }
         root.addView(grid, glp);
 
-        // 底部按钮：更多信息 / 充电助手
+        if (!landscape) {
+            View spacer = new View(this);
+            root.addView(spacer, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        }
+
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
-        bar.setPadding(0, dp(8), 0, 0);
+        bar.setPadding(0, Ui.dp(this, 10), 0, 0);
 
-        Button more = makeBtn("更多信息  ›", false);
+        TextView more = Ui.button(this, "更多信息", false, 16);
         more.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 startActivity(new Intent(MainActivity.this, MoreActivity.class));
             }
         });
-        bar.addView(more, btnLp(0));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f);
+        bar.addView(more, blp);
 
-        Button charge = makeBtn("充电助手  ⚡", true);
+        TextView charge = Ui.button(this, "充电助手", true, 16);
         charge.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
                 startActivity(new Intent(MainActivity.this, ChargeActivity.class));
             }
         });
-        bar.addView(charge, btnLp(8));
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, Ui.dp(this, 48), 1f);
+        clp.leftMargin = Ui.dp(this, 10);
+        bar.addView(charge, clp);
 
         root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         return root;
-    }
-
-    private LinearLayout.LayoutParams btnLp(int leftMargin) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(46), 1f);
-        lp.leftMargin = dp(leftMargin);
-        return lp;
     }
 
     private View makeSlot(final int slot) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setBackground(roundRect(C_CARD, C_BORDER, 14, 1));
-        card.setPadding(dp(22), dp(12), dp(22), dp(12));
+        card.setBackground(Ui.round(this, Ui.SURFACE, 24));
+        card.setPadding(Ui.dp(this, 24), Ui.dp(this, landscape ? 18 : 22), Ui.dp(this, 24), Ui.dp(this, landscape ? 18 : 22));
+        card.setClickable(true);
 
-        TextView l = new TextView(this);
-        l.setText(M_LABEL[slot]);
-        l.setTextColor(C_LABEL);
-        l.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        TextView l = Ui.text(this, M_LABEL[slot], 15, Ui.TEXT2, true);
         card.addView(l);
 
         LinearLayout vrow = new LinearLayout(this);
         vrow.setOrientation(LinearLayout.HORIZONTAL);
         vrow.setGravity(Gravity.BOTTOM);
-        vrow.setPadding(0, dp(2), 0, 0);
+        vrow.setPadding(0, Ui.dp(this, 2), 0, 0);
 
-        TextView v = new TextView(this);
-        v.setText("—");
-        v.setTextColor(C_WHITE);
-        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 64);
-        v.setTypeface(Typeface.DEFAULT_BOLD);
+        TextView v = Ui.text(this, "—", landscape ? 68 : 64, Ui.TEXT, true);
         v.setSingleLine(true);
         vrow.addView(v);
 
-        TextView u = new TextView(this);
-        u.setText(M_UNIT[slot]);
-        u.setTextColor(C_ACCENT);
-        u.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        u.setPadding(dp(8), 0, 0, dp(9));
+        TextView u = Ui.text(this, M_UNIT[slot], 18, Ui.PRIMARY, true);
+        u.setPadding(Ui.dp(this, 8), 0, 0, Ui.dp(this, 12));
         vrow.addView(u);
 
         card.addView(vrow);
 
-        TextView s = new TextView(this);
-        s.setText(" ");
-        s.setTextColor(C_LABEL);
-        s.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        TextView s = Ui.text(this, " ", 14, Ui.TEXT3, false);
         s.setSingleLine(true);
-        s.setPadding(0, dp(2), 0, 0);
+        s.setPadding(0, Ui.dp(this, 2), 0, 0);
         card.addView(s);
 
-        // 小项区（仅电耗卡片显示）：电流 / 电压 / 电池温度 以小字排在电耗下方
+        // 小项区（仅电耗卡片显示）：电流 / 电压 / 电池温度以小字排在电耗下方
         LinearLayout smallBox = new LinearLayout(this);
         smallBox.setOrientation(LinearLayout.VERTICAL);
-        smallBox.setPadding(0, dp(8), 0, 0);
+        smallBox.setPadding(0, Ui.dp(this, 10), 0, 0);
 
         View divider = new View(this);
-        divider.setBackgroundColor(C_BORDER);
-        smallBox.addView(divider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        divider.setBackgroundColor(Ui.DIVIDER);
+        smallBox.addView(divider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 1)));
 
         LinearLayout srow = new LinearLayout(this);
         srow.setOrientation(LinearLayout.HORIZONTAL);
-        srow.setPadding(0, dp(8), 0, 0);
+        srow.setPadding(0, Ui.dp(this, 10), 0, 0);
         String[] labels = new String[]{"电流", "电压", "电池温度"};
         TextView[] svs = new TextView[3];
         for (int i = 0; i < labels.length; i++) {
@@ -191,33 +175,22 @@ public class MainActivity extends Activity {
             cell.setOrientation(LinearLayout.HORIZONTAL);
             cell.setGravity(Gravity.CENTER_VERTICAL);
 
-            TextView sl = new TextView(this);
-            sl.setText(labels[i]);
-            sl.setTextColor(C_LABEL);
-            sl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            TextView sl = Ui.text(this, labels[i], 13, Ui.TEXT3, false);
             cell.addView(sl);
 
-            TextView sv = new TextView(this);
-            sv.setText("—");
-            sv.setTextColor(C_WHITE);
-            sv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-            sv.setTypeface(Typeface.DEFAULT_BOLD);
+            TextView sv = Ui.text(this, "—", 15, Ui.TEXT, true);
             sv.setSingleLine(true);
-            sv.setPadding(dp(6), 0, 0, 0);
+            sv.setPadding(Ui.dp(this, 5), 0, 0, 0);
             cell.addView(sv);
 
-            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-            srow.addView(cell, clp);
+            srow.addView(cell, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             svs[i] = sv;
         }
         smallBox.addView(srow);
 
-        TextView detail = new TextView(this);
-        detail.setText(" ");
-        detail.setTextColor(C_LABEL);
-        detail.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        TextView detail = Ui.text(this, " ", 12, Ui.TEXT3, false);
         detail.setSingleLine(true);
-        detail.setPadding(0, dp(4), 0, 0);
+        detail.setPadding(0, Ui.dp(this, 5), 0, 0);
         smallBox.addView(detail);
 
         card.addView(smallBox);
@@ -234,7 +207,6 @@ public class MainActivity extends Activity {
         cards[slot] = c;
         slotViews[slot] = card;
 
-        // 长按进入拖拽，移动到另一张卡片上松手即交换位置并保存
         card.setOnLongClickListener(new View.OnLongClickListener() {
             @Override
             public boolean onLongClick(View view) {
@@ -260,6 +232,18 @@ public class MainActivity extends Activity {
             }
         });
         return card;
+    }
+
+    /** 电耗主卡片分得更大高度，时速卡片更紧凑；交换顺序后同步调整。 */
+    private void layoutWeights() {
+        if (!landscape) return;
+        for (int slot = 0; slot < CARD_COUNT; slot++) {
+            float w = order[slot] == M_KWH ? 1.25f : 0.75f;
+            if (slotLp[slot] != null && slotLp[slot].weight != w) {
+                slotLp[slot].weight = w;
+                slotViews[slot].setLayoutParams(slotLp[slot]);
+            }
+        }
     }
 
     private void startDrag(int slot) {
@@ -299,8 +283,8 @@ public class MainActivity extends Activity {
 
     private void applyHighlight() {
         for (int i = 0; i < cards.length; i++) {
-            if (i == dragSlot) cards[i].root.setBackground(roundRect(C_CARD, C_ACCENT, 14, 2));
-            else cards[i].root.setBackground(roundRect(C_CARD, C_BORDER, 14, 1));
+            if (i == dragSlot) cards[i].root.setBackground(Ui.roundStroke(this, Ui.SURFACE, Ui.PRIMARY, 24, 2));
+            else cards[i].root.setBackground(Ui.round(this, Ui.SURFACE, 24));
         }
     }
 
@@ -327,34 +311,6 @@ public class MainActivity extends Activity {
         ed.apply();
     }
 
-    private Button makeBtn(String text, boolean primary) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setAllCaps(false);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        b.setTypeface(Typeface.DEFAULT_BOLD);
-        if (primary) {
-            b.setBackground(roundRect(C_ACCENT, C_ACCENT, 10, 1));
-            b.setTextColor(C_BG);
-        } else {
-            b.setBackground(roundRect(C_CARD, C_BORDER, 10, 1));
-            b.setTextColor(C_ACCENT);
-        }
-        return b;
-    }
-
-    private GradientDrawable roundRect(int fill, int stroke, int radiusDp, int strokeDp) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(fill);
-        g.setCornerRadius(dp(radiusDp));
-        g.setStroke(dp(strokeDp), stroke);
-        return g;
-    }
-
-    private int dp(int v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
-    }
-
     @Override
     protected void onResume() {
         super.onResume();
@@ -374,6 +330,7 @@ public class MainActivity extends Activity {
 
     private void update() {
         statusView.setText(data.statusText);
+        layoutWeights();
         for (int slot = 0; slot < cards.length; slot++) {
             fillCard(cards[slot], order[slot]);
         }
@@ -391,7 +348,6 @@ public class MainActivity extends Activity {
                 c.value.setText("—");
                 c.sub.setText(data.ok[BmsData.I_KWH] ? "累计 " + data.txt[BmsData.I_KWH] : "—");
             }
-            // 小项：电流 / 电压 / 电池温度
             c.sVal[0].setText(data.ok[BmsData.I_CURR] ? String.format(Locale.US, "%.2f A", data.val[BmsData.I_CURR]) : "—");
             c.sVal[1].setText(data.ok[BmsData.I_PACK_V] ? String.format(Locale.US, "%.0f V", data.val[BmsData.I_PACK_V]) : "—");
             c.sVal[2].setText(data.ok[BmsData.I_TMAX] ? String.format(Locale.US, "%.0f ℃", data.val[BmsData.I_TMAX]) : "—");
