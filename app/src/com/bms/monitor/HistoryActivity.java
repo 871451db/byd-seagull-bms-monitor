@@ -68,6 +68,10 @@ public class HistoryActivity extends Activity {
         header.addView(countView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(header);
 
+        TextView filterNote = Ui.text(this, "自动屏蔽 SOC 增长不足 5% 的碎片充电记录", 11, Ui.TEXT3, false);
+        filterNote.setPadding(Ui.dp(this, 2), Ui.dp(this, 3), 0, 0);
+        root.addView(filterNote);
+
         ScrollView sv = new ScrollView(this);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         slp.topMargin = Ui.dp(this, 10);
@@ -133,25 +137,30 @@ public class HistoryActivity extends Activity {
         }
         l2.append(" · 充入 ").append(String.format(Locale.US, "%.2f kWh", s.energyKwh));
         TextView tv2 = Ui.text(this, l2.toString(), 13, Ui.TEXT2, false);
-        tv2.setSingleLine(true);
         tv2.setPadding(0, Ui.dp(this, 6), 0, 0);
         card.addView(tv2);
 
         StringBuilder l3 = new StringBuilder();
-        l3.append(String.format(Locale.US, "峰值 %.2f kW · 平均 %.2f kW", s.maxPwr, s.avgPowerKw()));
-        if (!Float.isNaN(s.startTmax) && !Float.isNaN(s.endTmax)) {
-            l3.append(String.format(Locale.US, " · 最高温 %.0f → %.0f ℃", s.startTmax, s.endTmax));
-        }
-        l3.append(" · ").append(s.points).append(" 个采样点");
-        TextView tv3 = Ui.text(this, l3.toString(), 12, Ui.TEXT3, false);
-        tv3.setSingleLine(true);
+        l3.append(String.format(Locale.US, "速率 +%.2f kWh/分 · +%.1f km/分", s.kwhPerMin(), s.kmPerMin()));
+        l3.append(String.format(Locale.US, " · 峰值 %.1f / 平均 %.1f kW", s.maxPwr, s.avgPowerKw()));
+        TextView tv3 = Ui.text(this, l3.toString(), 12, Ui.TEXT2, false);
         tv3.setPadding(0, Ui.dp(this, 3), 0, 0);
         card.addView(tv3);
 
+        StringBuilder l4 = new StringBuilder();
+        if (!Float.isNaN(s.startTmax) && !Float.isNaN(s.endTmax)) {
+            l4.append(String.format(Locale.US, "最高温 %.0f → %.0f ℃", s.startTmax, s.endTmax));
+        }
+        if (l4.length() > 0) l4.append(" · ");
+        l4.append(s.points).append(" 个采样点");
+        TextView tv4 = Ui.text(this, l4.toString(), 12, Ui.TEXT3, false);
+        tv4.setPadding(0, Ui.dp(this, 3), 0, 0);
+        card.addView(tv4);
+
         if (s.reason != null && !s.reason.isEmpty()) {
-            TextView tv4 = Ui.text(this, "结束原因：" + s.reason, 12, Ui.TEXT3, false);
-            tv4.setPadding(0, Ui.dp(this, 3), 0, 0);
-            card.addView(tv4);
+            TextView tv5 = Ui.text(this, "结束原因：" + s.reason, 12, Ui.TEXT3, false);
+            tv5.setPadding(0, Ui.dp(this, 3), 0, 0);
+            card.addView(tv5);
         }
 
         card.setOnClickListener(new View.OnClickListener() {

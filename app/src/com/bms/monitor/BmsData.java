@@ -1,6 +1,7 @@
 package com.bms.monitor;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.util.Log;
 
 import java.io.File;
@@ -76,6 +77,12 @@ public final class BmsData {
     public static final int D_DIFF = 0, D_AVGV = 1, D_KWH100 = 2;
     public static final String[] DERIVED = new String[]{"单体压差", "平均单体电压", "百公里电耗"};
 
+    /** 海鸥 405 km 版标称电池容量（kWh）与标称续航（km），用于行程电耗/续航估算。 */
+    public static final double RATED_KWH = 38.88;
+    public static final double RATED_RANGE_KM = 405.0;
+    /** 行程结束判定：驻车超过 10 分钟视为本次行程结束（下次行驶重新计一次）。 */
+    private static final long TRIP_END_REST_MS = 10 * 60 * 1000L;
+
     private static BmsData instance;
 
     public static synchronized BmsData get(Context ctx) {
@@ -98,13 +105,139 @@ public final class BmsData {
     private int tick = 0;
     private String lastErr = "";
 
+    // ---- 行程统计（本次/最近一次行程）与估算续航 ----
+    public boolean tripActive = false;
+    public double tripKwh = 0;          // 本次行程估算消耗电量（kWh，∫U×I dt）
+    public double tripKm = 0;           // 本次行程里程（km，总里程差；缺省按车速积分）
+    public long tripStartMs = 0;
+    public double remainKwh = Double.NaN;   // 剩余可用电量（kWh，= SOC × 额定容量 × SoH）
+    public double avgKwh100 = Double.NaN;   // 参考百公里电耗：优先本次行程，其次累计
+    public double estRangeKm = Double.NaN;  // 估算可行驶里程（km）= 剩余可用电量 / 参考电耗
+    private SharedPreferences tripPrefs;
+    private long tripLastMs = 0, tripRestStart = 0, tripLastSaveMs = 0;
+    private double tripStartMile = Double.NaN;
+    private int tripTick = 0;
+
     private BmsData(Context ctx) {
         appCtx = ctx;
         reader = new BmsReader(ctx);
         java.util.Arrays.fill(txt, "—");
         java.util.Arrays.fill(derivedTxt, "—");
+        tripPrefs = appCtx.getSharedPreferences("bms_trip", Context.MODE_PRIVATE);
+        loadTrip();
         charge = new ChargeStore(appCtx);
         charge.load();
+    }
+
+    public boolean hasTripData() {
+        return tripKm > 0.05 || tripKwh > 0.01;
+    }
+
+    private void loadTrip() {
+        try {
+            tripKwh = tripPrefs.getFloat("kwh", 0);
+            tripKm = tripPrefs.getFloat("km", 0);
+            tripStartMs = tripPrefs.getLong("startMs", 0);
+            long savedAt = tripPrefs.getLong("savedAt", 0);
+            float sm = tripPrefs.getFloat("startMile", -1f);
+            tripStartMile = sm < 0 ? Double.NaN : sm;
+            tripActive = tripPrefs.getBoolean("active", false);
+            if (tripActive && (savedAt <= 0 || System.currentTimeMillis() - savedAt > TRIP_END_REST_MS)) {
+                tripActive = false;
+            }
+        } catch (Throwable ignore) {
+            tripActive = false;
+        }
+        tripLastMs = System.currentTimeMillis();
+    }
+
+    private void saveTrip() {
+        if (tripPrefs == null) return;
+        long now = System.currentTimeMillis();
+        tripLastSaveMs = now;
+        tripPrefs.edit()
+                .putBoolean("active", tripActive)
+                .putLong("startMs", tripStartMs)
+                .putLong("savedAt", now)
+                .putFloat("kwh", (float) tripKwh)
+                .putFloat("km", (float) tripKm)
+                .putFloat("startMile", Double.isNaN(tripStartMile) ? -1f : (float) tripStartMile)
+                .apply();
+    }
+
+    /**
+     * 行程统计：
+     * - 车速 ≥ 3 km/h 视为行驶，首次行驶开始新行程（清空上次数据）；
+     * - 行程中按 ∫总压×|电流| dt 估算消耗电量；里程用总里程差（0.1 km 精度）；
+     * - 驻车超过 10 分钟视为行程结束（保留数据供首页显示），再次行驶重新开始；
+     * - 估算续航 = 剩余可用电量（SOC × 38.88 kWh × SoH）÷ 参考百公里电耗 × 100。
+     */
+    private void updateTrip() {
+        long now = System.currentTimeMillis();
+        boolean hasSpeed = ok[I_SPEED];
+        double speed = hasSpeed ? val[I_SPEED] : 0;
+        boolean moving = hasSpeed && speed >= 3.0;
+        boolean parked = !hasSpeed || speed < 2.0;
+        boolean chargingNow = parked && ok[I_PACK_V] && ok[I_CURR]
+                && val[I_PACK_V] > 200 && Math.abs(val[I_CURR]) >= 3.0;
+
+        if (tripActive && tripLastMs > 0 && !chargingNow) {
+            long dtMs = now - tripLastMs;
+            if (dtMs > 0 && dtMs < 10000 && ok[I_PACK_V] && ok[I_CURR]) {
+                double pkw = val[I_PACK_V] * Math.abs(val[I_CURR]) / 1000.0;
+                trimTripIfNeeded();
+                tripKwh += pkw * dtMs / 3600000.0;
+            }
+        }
+        tripLastMs = now;
+
+        if (moving) {
+            tripRestStart = 0;
+            if (!tripActive) {
+                tripActive = true;
+                tripKwh = 0;
+                tripKm = 0;
+                tripStartMs = now;
+                tripStartMile = ok[I_MILE] ? val[I_MILE] : Double.NaN;
+                saveTrip();
+                Log.i(TAG, "trip start mile=" + tripStartMile);
+            }
+            if (ok[I_MILE]) {
+                if (Double.isNaN(tripStartMile)) tripStartMile = val[I_MILE];
+                double d = val[I_MILE] - tripStartMile;
+                if (d >= 0) tripKm = d;
+                else tripStartMile = val[I_MILE];
+            }
+        } else if (tripActive) {
+            if (tripRestStart == 0) tripRestStart = now;
+            if (now - tripRestStart > TRIP_END_REST_MS) {
+                tripActive = false;
+                saveTrip();
+                Log.i(TAG, "trip end km=" + tripKm + " kwh=" + tripKwh);
+            }
+        }
+
+        tripTick++;
+        if (tripActive && tripTick % 15 == 0 && now - tripLastSaveMs > 8000) saveTrip();
+
+        // 估算续航
+        remainKwh = ok[I_SOC]
+                ? val[I_SOC] / 100.0 * RATED_KWH * ((ok[I_SOH] && val[I_SOH] > 30) ? val[I_SOH] / 100.0 : 1.0)
+                : Double.NaN;
+        double avg = Double.NaN;
+        if (tripKm >= 1.0 && tripKwh > 0.05) avg = tripKwh / tripKm * 100.0;
+        else if (derivedOk[D_KWH100] && derived[D_KWH100] > 1.0) avg = derived[D_KWH100];
+        avgKwh100 = avg;
+        estRangeKm = (!Double.isNaN(remainKwh) && !Double.isNaN(avg) && avg > 1.0)
+                ? remainKwh / avg * 100.0 : Double.NaN;
+    }
+
+    private void trimTripIfNeeded() {
+        // 极端长行程保护：累计超 1000 kWh 时按比例重置（正常不会触发）
+        if (tripKwh > 1000.0) {
+            tripKwh = 0;
+            tripKm = 0;
+        }
     }
 
     // 说明：车机空调状态由系统服务 electric_airconditioning 提供，该服务仅系统应用可访问
@@ -185,6 +318,7 @@ public final class BmsData {
         String now = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
         statusText = "更新于 " + now + (lastErr.isEmpty() ? "" : " · " + lastErr);
 
+        updateTrip();
         charge.onSample(this);
         tick++;
         if (tick <= 2 || tick % 5 == 0) {

@@ -26,10 +26,17 @@ public final class ChargeStore {
     private static final int MAX_POINTS = 3600;
     private static final int MAX_HISTORY = 100;
     private static final int SAMPLE_EVERY_TICKS = 2; // 约 2 秒一个曲线点
+    /** 历史记录屏蔽门槛：一次充电 SOC 增长不足 5% 视为碎片记录，不在历史列表中展示。 */
+    public static final float MIN_SOC_DELTA = 5.0f;
+    /** 本车满电标称续航（405 km 版）与标称容量（kWh），用于速率与续航的估算。 */
+    public static final float RATED_RANGE_KM = 405.0f;
+    public static final float RATED_KWH = 38.88f;
+    /** 标称每 kWh 可行驶里程（km/kWh）≈ 10.42。 */
+    public static final float KM_PER_KWH = RATED_RANGE_KM / RATED_KWH;
 
     public static final class Pt {
         public long t;
-        public float soc, pwr, tmax, tmin, tavg, curr, volt;
+        public float soc, pwr, tmax, tmin, tavg, curr, volt, range;
     }
 
     /** 一条历史充电记录摘要。 */
@@ -40,6 +47,7 @@ public final class ChargeStore {
         public float maxPwr;
         public float startSoc = Float.NaN, endSoc = Float.NaN;
         public float startTmax = Float.NaN, endTmax = Float.NaN;
+        public float startRange = Float.NaN, endRange = Float.NaN;
         public int points;
         public String reason = "";
         public File file;
@@ -53,6 +61,36 @@ public final class ChargeStore {
             if (h > 0.0005) return energyKwh / h;
             return maxPwr;
         }
+
+        public float socDelta() {
+            if (Float.isNaN(startSoc) || Float.isNaN(endSoc)) return Float.NaN;
+            return endSoc - startSoc;
+        }
+
+        /** 续航增加（km）：优先用 BMS 续航差值，缺省按 SOC 变化 × 标称续航估算。 */
+        public float rangeDelta() {
+            if (!Float.isNaN(startRange) && !Float.isNaN(endRange) && endRange >= startRange) {
+                return endRange - startRange;
+            }
+            float ds = socDelta();
+            return Float.isNaN(ds) ? Float.NaN : ds / 100f * RATED_RANGE_KM;
+        }
+
+        /** 每分钟充入电量（kWh/min）。 */
+        public double kwhPerMin() {
+            int d = durationSec();
+            if (d <= 0) return 0;
+            return energyKwh / (d / 60.0);
+        }
+
+        /** 每分钟充入续航（km/min）：优先 BMS 续航变化；短时段或缺失时按能量速率 × 标称 km/kWh 估算。 */
+        public double kmPerMin() {
+            int d = durationSec();
+            if (d <= 0) return 0;
+            float dr = rangeDelta();
+            if (d >= 120 && !Float.isNaN(dr)) return dr / (d / 60.0);
+            return kwhPerMin() * KM_PER_KWH;
+        }
     }
 
     public final ArrayList<Pt> pts = new ArrayList<Pt>();
@@ -60,6 +98,7 @@ public final class ChargeStore {
     public boolean autoStarted = false;
     public long startMs = 0;
     public float startSoc = Float.NaN, startTmax = Float.NaN, startTmin = Float.NaN;
+    public float startRange = Float.NaN, lastRange = Float.NaN;
     public double energyKwh = 0;
     public float maxPwr = 0;
     public String lastStopReason = "";
@@ -86,9 +125,11 @@ public final class ChargeStore {
         float tmax = d.ok[BmsData.I_TMAX] ? (float) d.val[BmsData.I_TMAX] : Float.NaN;
         float tmin = d.ok[BmsData.I_TMIN] ? (float) d.val[BmsData.I_TMIN] : Float.NaN;
         float tavg = d.ok[BmsData.I_TAVG] ? (float) d.val[BmsData.I_TAVG] : Float.NaN;
+        float range = d.ok[BmsData.I_RANGE] ? (float) d.val[BmsData.I_RANGE] : Float.NaN;
         boolean parked = !d.ok[BmsData.I_SPEED] || d.val[BmsData.I_SPEED] < 2.0;
         float pwrKw = (!Float.isNaN(curr) && !Float.isNaN(volt))
                 ? Math.abs(volt * curr) / 1000f : Float.NaN;
+        lastRange = range;
 
         if (!recording) {
             if (!armed) {
@@ -103,7 +144,7 @@ public final class ChargeStore {
             if (charging) {
                 if (++autoHold >= 2) {
                     autoHold = 0;
-                    begin(true, soc, tmax, tmin, tavg, curr, volt, pwrKw);
+                    begin(true, soc, tmax, tmin, tavg, curr, volt, pwrKw, range);
                 }
             } else {
                 autoHold = 0;
@@ -121,14 +162,14 @@ public final class ChargeStore {
         if (autoStarted) {
             if (!Float.isNaN(curr) && Math.abs(curr) < 1.0f) quietTicks++; else quietTicks = 0;
             if (quietTicks >= 15) {
-                addPoint(now, soc, pwrKw, tmax, tmin, tavg, curr, volt);
+                addPoint(now, soc, pwrKw, tmax, tmin, tavg, curr, volt, range);
                 end("充电结束（电流已回落）");
                 return;
             }
         }
         tickCount++;
         if (tickCount % SAMPLE_EVERY_TICKS == 0) {
-            addPoint(now, soc, pwrKw, tmax, tmin, tavg, curr, volt);
+            addPoint(now, soc, pwrKw, tmax, tmin, tavg, curr, volt, range);
             if (tickCount % 15 == 0) save();
         }
     }
@@ -141,9 +182,10 @@ public final class ChargeStore {
         float tmax = d.ok[BmsData.I_TMAX] ? (float) d.val[BmsData.I_TMAX] : Float.NaN;
         float tmin = d.ok[BmsData.I_TMIN] ? (float) d.val[BmsData.I_TMIN] : Float.NaN;
         float tavg = d.ok[BmsData.I_TAVG] ? (float) d.val[BmsData.I_TAVG] : Float.NaN;
+        float range = d.ok[BmsData.I_RANGE] ? (float) d.val[BmsData.I_RANGE] : Float.NaN;
         float pwrKw = (!Float.isNaN(curr) && !Float.isNaN(volt))
                 ? Math.abs(volt * curr) / 1000f : Float.NaN;
-        begin(false, soc, tmax, tmin, tavg, curr, volt, pwrKw);
+        begin(false, soc, tmax, tmin, tavg, curr, volt, pwrKw, range);
     }
 
     public void stopManual() {
@@ -157,7 +199,7 @@ public final class ChargeStore {
     }
 
     private void begin(boolean auto, float soc, float tmax, float tmin, float tavg,
-                       float curr, float volt, float pwrKw) {
+                       float curr, float volt, float pwrKw, float range) {
         recording = true;
         autoStarted = auto;
         pts.clear();
@@ -165,6 +207,8 @@ public final class ChargeStore {
         startSoc = soc;
         startTmax = tmax;
         startTmin = tmin;
+        startRange = range;
+        lastRange = range;
         energyKwh = 0;
         maxPwr = Float.isNaN(pwrKw) ? 0 : pwrKw;
         lastMs = 0;
@@ -174,7 +218,7 @@ public final class ChargeStore {
         armed = true;
         armedQuiet = 0;
         lastStopReason = "";
-        addPoint(startMs, soc, pwrKw, tmax, tmin, tavg, curr, volt);
+        addPoint(startMs, soc, pwrKw, tmax, tmin, tavg, curr, volt, range);
         save();
         Log.i(TAG, "charge start auto=" + auto + " soc=" + soc + " curr=" + curr);
     }
@@ -189,7 +233,7 @@ public final class ChargeStore {
     }
 
     private void addPoint(long t, float soc, float pwr, float tmax, float tmin, float tavg,
-                          float curr, float volt) {
+                          float curr, float volt, float range) {
         if (pts.size() >= MAX_POINTS) {
             for (int i = pts.size() - 2; i > 0; i -= 2) pts.remove(i);
         }
@@ -202,6 +246,7 @@ public final class ChargeStore {
         p.tavg = tavg;
         p.curr = curr;
         p.volt = volt;
+        p.range = range;
         pts.add(p);
     }
 
@@ -216,6 +261,25 @@ public final class ChargeStore {
         double h = durationSec() / 3600.0;
         if (h > 0.0005) return energyKwh / h;
         return (!pts.isEmpty() && !Float.isNaN(pts.get(pts.size() - 1).pwr)) ? pts.get(pts.size() - 1).pwr : 0;
+    }
+
+    /** 本次记录每分钟充入电量（kWh/min）。 */
+    public double kwhPerMin() {
+        int d = durationSec();
+        if (d <= 0) return 0;
+        return energyKwh / (d / 60.0);
+    }
+
+    /** 本次记录每分钟充入续航（km/min）：行驶 2 分钟后用 BMS 续航变化，短时段按能量速率 × 标称 km/kWh 估算。 */
+    public double kmPerMin() {
+        int d = durationSec();
+        if (d <= 0) return 0;
+        float cur = lastRange;
+        if (Float.isNaN(cur) && !pts.isEmpty()) cur = pts.get(pts.size() - 1).range;
+        if (d >= 120 && !Float.isNaN(startRange) && !Float.isNaN(cur) && cur >= startRange) {
+            return (cur - startRange) / (d / 60.0);
+        }
+        return kwhPerMin() * KM_PER_KWH;
     }
 
     private File file() {
@@ -276,13 +340,13 @@ public final class ChargeStore {
                     .append(',').append(String.format(Locale.US, "%.3f", maxPwr));
             if (archive) sb.append(',').append(endMs).append(',').append(reason);
             sb.append('\n');
-            sb.append("t,soc,pwr,tmax,tmin,tavg,curr,volt\n");
+            sb.append("t,soc,pwr,tmax,tmin,tavg,curr,volt,range\n");
             for (Pt p : pts) {
                 sb.append(p.t).append(',')
                         .append(f(p.soc)).append(',').append(f(p.pwr)).append(',')
                         .append(f(p.tmax)).append(',').append(f(p.tmin)).append(',')
                         .append(f(p.tavg)).append(',').append(f(p.curr)).append(',')
-                        .append(f(p.volt)).append('\n');
+                        .append(f(p.volt)).append(',').append(f(p.range)).append('\n');
             }
             Writer w = new OutputStreamWriter(new FileOutputStream(target, false), "UTF-8");
             w.write(sb.toString());
@@ -328,6 +392,8 @@ public final class ChargeStore {
             startSoc = pts.get(0).soc;
             startTmax = pts.get(0).tmax;
             startTmin = pts.get(0).tmin;
+            startRange = pts.get(0).range;
+            lastRange = pts.get(pts.size() - 1).range;
             archiveCurrent("自动归档");
         } catch (Throwable ignore) {
         }
@@ -360,6 +426,7 @@ public final class ChargeStore {
                     p.tavg = pf(a[5]);
                     p.curr = pf(a[6]);
                     p.volt = pf(a[7]);
+                    p.range = a.length >= 9 ? pf(a[8]) : Float.NaN;
                     out.add(p);
                 } catch (Throwable ignore) {
                 }
@@ -370,7 +437,13 @@ public final class ChargeStore {
         return out;
     }
 
-    /** 列出历史充电记录（新的在前）。 */
+    /** 历史记录自动屏蔽：SOC 增长不足 5% 的碎片充电记录不展示。 */
+    public static boolean isHidden(Session s) {
+        float d = s.socDelta();
+        return !Float.isNaN(d) && d < MIN_SOC_DELTA - 0.001f;
+    }
+
+    /** 列出历史充电记录（新的在前，自动屏蔽充电不足 5% 的碎片记录）。 */
     public ArrayList<Session> listHistory() {
         ArrayList<Session> out = new ArrayList<Session>();
         File[] fs = histDir().listFiles();
@@ -378,7 +451,7 @@ public final class ChargeStore {
         for (File f : fs) {
             if (!f.getName().startsWith("hist_") || !f.getName().endsWith(".csv")) continue;
             Session s = parseSession(f);
-            if (s != null) out.add(s);
+            if (s != null && !isHidden(s)) out.add(s);
         }
         Collections.sort(out, new Comparator<Session>() {
             @Override
@@ -433,6 +506,7 @@ public final class ChargeStore {
                     p.tavg = pf(a[5]);
                     p.curr = pf(a[6]);
                     p.volt = pf(a[7]);
+                    p.range = a.length >= 9 ? pf(a[8]) : Float.NaN;
                     if (firstPt == null) firstPt = p;
                     lastPt = p;
                     s.points++;
@@ -445,6 +519,8 @@ public final class ChargeStore {
             s.endSoc = lastPt.soc;
             s.startTmax = firstPt.tmax;
             s.endTmax = lastPt.tmax;
+            s.startRange = firstPt.range;
+            s.endRange = lastPt.range;
             if (s.endMs < s.startMs) s.endMs = lastPt.t;
             return s;
         } catch (Throwable t) {

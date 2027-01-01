@@ -6,30 +6,32 @@
 > 全部实现只读（`get` / `getDouble` 与 `autoservice` tx5/tx7），不含任何写车辆参数、解锁、CAN 注入或改装功能。
 > 本项目与比亚迪（BYD）官方无关，仅供个人车辆数据读取与技术研究使用。
 
-![主界面（横屏）](docs/images/ui_v18_home_land.png)
+![主界面（横屏）](docs/images/ui_v19_home_land.png)
 
 | 首页（竖屏） | 更多信息（横屏） | 应用图标 |
 |---|---|---|
-| ![](docs/images/ui_v18_home_port.png) | ![](docs/images/ui_v18_more_land.png) | ![](docs/images/icon_preview.png) |
+| ![](docs/images/ui_v19_home_port.png) | ![](docs/images/ui_v18_more_land.png) | ![](docs/images/icon_preview.png) |
 
 | 充电助手（横屏） | 充电助手（竖屏） | 历史充电记录 |
 |---|---|---|
-| ![](docs/images/ui_v18_charge_land.png) | ![](docs/images/ui_v18_charge_port.png) | ![](docs/images/ui_v18_history_port.png) |
+| ![](docs/images/ui_v19_charge_land.png) | ![](docs/images/ui_v19_charge_port.png) | ![](docs/images/ui_v19_history_land.png) |
 
-| 历史记录详情（横屏） | 历史记录详情（竖屏） |
-|---|---|
-| ![](docs/images/ui_v18_history_detail_land.png) | ![](docs/images/ui_v18_detail_port.png) |
+| 历史记录详情（横屏） | 趋势图触摸查看数值 | 历史记录详情（竖屏） |
+|---|---|---|
+| ![](docs/images/ui_v19_detail_land.png) | ![](docs/images/ui_v19_touch_land.png) | ![](docs/images/ui_v19_detail_port.png) |
 
 ---
 
-## 一、功能特性（v1.8）
+## 一、功能特性（v1.9）
 
 ### 1. 主界面 · 扁平 Material 风格（横竖屏自适应）
 - **电耗主卡片**：大号显示百公里电耗（kWh/100km）与累计电耗；**电流、电压、电池温度以小字排在电耗下方**，并附瞬时电流、单体最高/最低电压、最低/平均温度一行小字明细；
-- **时速卡片**：显示实时车速（km/h）；
+- **时速卡片**：大号显示实时车速；下方小字新增 **本次行程里程 / 本次行程电耗（估算） / 估算续航**，明细行显示剩余可用电量、参考百公里电耗与 BMS 续航；
+  - 行程判定：车速 ≥ 3 km/h 开始新行程，驻车超过 10 分钟结束（数据持久化，重启保留）；行程电耗 = `∫ 总压 × |电流| dt`（行驶与短时停车耗电都计入，充电时不计）；行程里程取总里程差（0.1 km 精度）；
+  - 估算续航 = 剩余可用电量 ÷ 参考电耗 × 100，剩余可用电量 = `SOC × 38.88 kWh × SoH`，参考电耗优先用本次行程均耗，不足 1 km 时退回累计百公里电耗；
 - 扁平化无边框卡片 + 柔和主题色 + 原生 Material 触感反馈（Ripple），每秒刷新；
 - **长按卡片进入拖拽**，两张卡片可上下互换位置，松手保存布局（重启保持）；
-- **横竖屏自适应**：横屏卡片按 1.25 : 0.75 分配高度，竖屏卡片按内容紧凑排布、按钮固定底部，所有内容均完整显示；
+- **横竖屏自适应**：横屏卡片按 1.15 : 0.85 分配高度，竖屏卡片按内容紧凑排布、按钮固定底部；
 - 底部两个入口：**更多信息**、**充电助手**。
 
 ### 2. 更多信息页（含设置菜单）
@@ -37,19 +39,25 @@
   - 注意：本车机「极速模式」（Turbo Mode）会强杀白名单外的后台应用，并在系统层面对其跳过 manifest 广播接收器（logcat `ssc_skip receiver`）。请打开车机「极速模式 → 白名单」勾选 **三电监视器**，否则自启会被系统拦截；
 - 下方列出其余读数（横屏双列 / 竖屏单列）：SOC、续航、SoH、单体最高/最低电压、压差、平均单体电压、电芯串联数、温度探针数、绝缘电阻、前电机/逆变器温度与电流、后电机占位提示、12V 电压、总里程、挡位、充电枪状态、BMS 状态、电池/充电类型。空调状态因系统权限限制无法读取，页面底部有说明。
 
-### 3. 充电助手 + 历史充电记录 + 扁平曲线图
-- 当前状态：充电枪状态、BMS 状态、电池/充电类型、SOC、电池温度、总电压、电流、充电功率（`|U×I|`）、**直冷状态（电池温控）**、**温控在线信号**；
+### 3. 充电助手（v1.9 布局重做）
+- **顶部主卡片「充电功率」**：大字号（横屏 56sp / 竖屏 60sp）显示实时充电功率（kW），下方一行显示 SOC、电流、总压；卡片底部两枚速率指标：**每分钟充入电量（kWh/min）**与**每分钟充入续航（km/min）**；
+- 操作按钮：开始/停止充电记录、历史记录（显示条数）；
+- 本次统计：已记录时长、SOC 变化、**续航变化**、最高温度变化、充入电量（估算）、平均功率、曲线采样点；
+- 充电状态：充电枪状态、BMS 状态、电池/充电类型、电池温度（高/低/均）、直冷温控状态、温控在线信号；
 - 自动记录：驻车（时速 < 2 km/h）且 `|电流| ≥ 3 A` 持续 2 秒自动开始，电流 < 1 A 持续 15 秒自动结束；也支持手动开始/停止（手动停止后需电流回落 < 1 A 保持 5 秒才重新允许自动开始）；
-- 每约 2 秒采样一点（上限 3600 点，超出自动抽稀），当前记录保存到 `charge_last.csv`，重启可恢复曲线；
-- **历史充电记录**：每次充电结束（自动/手动），以及下次启动发现上次记录未归档时，自动归档到 `charge_history/hist_<startMs>.csv`（最多保留 100 条）；充电助手内「历史记录」按钮进入列表，显示日期时段、时长、SOC 变化、充入电量、峰值/平均功率、最高温变化、采样点数、结束原因；点按查看该次充电的完整曲线与摘要，长按可删除；
-- **两幅自绘扁平双 Y 轴曲线**：
-  - 上图：SOC（%）+ 充电功率（kW），**SOC 纵轴固定 0–100**；
-  - 下图：电池最高/最低温度（℃）+ 充电电流（A）；
-  - 曲线优化：自动量程保证最小可视跨度（避免近乎恒定曲线刻度重复）、末点数值标注（奇偶上下错开防重叠）、图例圆点、时间轴起/中/末刻度、最小值/最大值自适应小数位；
-- 布局：横屏左栏状态/操作/统计 + 右栏双曲线；竖屏上下堆叠并可滚动；
-- 本次统计：时长、SOC 变化、温升、充入电量（kWh，电压×电流时间积分）、平均功率、峰值功率。
+- 每约 2 秒采样一点（上限 3600 点，超出自动抽稀），采样新增 `range`（BMS 续航）列，旧 8 列记录文件保持兼容；当前记录保存到 `charge_last.csv`，重启可恢复曲线；
+- **历史充电记录**：每次充电结束（自动/手动），以及下次启动发现上次记录未归档时，自动归档到 `charge_history/hist_<startMs>.csv`（最多保留 100 条）；列表显示日期时段、时长、SOC 变化、充入电量、**每分钟充入电量/续航**、峰值/平均功率、最高温、采样点、结束原因；点按查看摘要与完整曲线，长按删除；
+- **历史自动过滤**：SOC 增长不足 **5%** 的碎片充电记录自动屏蔽（不显示、不计数，也不随默认详情选中）；
+- **布局**：横屏左栏主卡片/操作/统计/状态（可滚动）+ 右栏两幅曲线；竖屏上下滚动（主卡片 → 统计 → 状态 → 趋势图）。
 
-### 4. 应用图标与竖屏
+### 4. 趋势图优化
+- **刻度规整**：左右 Y 轴自动量程按 1 / 2 / 2.5 / 5 × 10ⁿ 取步长，并严格等分成 4 个区间，左右轴共用同一组横向网格；SOC 左轴仍固定 0–100；
+- **最小可视跨度**：电流/功率几乎不变时不再过度放大（避免满屏噪声刻度）；充电电流曲线取绝对值（充电中显示为正）；
+- **图例实时数值**：顶部图例直接显示每条曲线的最新值（单位并入数值），不再在曲线末端堆叠数字；
+- **触摸查看**：在图上点按/拖动出现十字光标与时间标签，图例数值同步切换为该点数值，松手恢复最新值；
+- 时间轴 4 个等距刻度、横向网格、虚线纵向网格、圆点末值标记；相同时长/数值自动适配小数位。
+
+### 5. 应用图标与竖屏
 - **自适应图标（Adaptive Icon）**：纯矢量 XML，扁平青绿底 `#0E857C` + 白色电池外框与三格电量（代表三电），无位图资源，任意分辨率清晰；
 - **全页面支持竖屏**：Manifest 移除 `screenOrientation` 锁定，首页 / 更多信息 / 充电助手 / 充电历史 / 记录详情均按屏幕方向自动切换布局。
 
@@ -57,8 +65,8 @@
 
 ## 二、安装与使用
 
-- **安装包**：下载 [`apk/bms-monitor-v1.8.apk`](apk/bms-monitor-v1.8.apk)（约 49 KB，minSdk 26 / targetSdk 28）；
-- **USB 安装**：`adb install -r apk/bms-monitor-v1.8.apk`
+- **安装包**：下载 [`apk/bms-monitor-v1.9.apk`](apk/bms-monitor-v1.9.apk)（约 57 KB，minSdk 26 / targetSdk 28）；
+- **USB 安装**：`adb install -r apk/bms-monitor-v1.9.apk`
 - **或 U 盘拷贝**到车机后点击安装（需允许未知来源应用）；
 - 打开即用，**不申请任何网络权限**，所有数据只在本机读取与展示，充电记录存在应用私有目录。
 
@@ -81,7 +89,8 @@ BYD SDK (android.hardware.bydauto.*) ──► 只读字段 (dev, fid) ──►
    特例：时速 `SPEED_AUTO_SPEED = 303038472` 直接使用原始常量（`tx7, dev 1013`）；
 4. **空调状态（不可读）**：车机空调状态由系统服务 `electric_airconditioning` 提供，SELinux 拒绝普通应用（`avc denied find ... untrusted_app`），`AirConditioningManager` 内部服务引用为 null，getter 只返回内存默认值 0 / 17℃，因此不展示；
 5. **直冷/充电温控**：`CHARGING_CHARGE_TEMPERATURE_CTL_STATE = 1132462112`、`CHARGING_CHARGE_TEMPERATURE_CTL_ONLINE = 1132462114`（`tx5`）；
-6. **充电积分**：功率 `P = |总压 × 总电流|`，按 2 秒间隔梯形/矩形积分估算充入电量 kWh。
+6. **充电积分**：功率 `P = |总压 × 总电流|`，按 2 秒间隔积分估算充入电量 kWh；每分钟充入电量 = 充入电量 ÷ 分钟数，每分钟充入续航 = 充入电量速率 × 标称 km/kWh（405 km / 38.88 kWh ≈ 10.42），行程 ≥2 分钟时改用 BMS 续航变化计算。
+7. **行程电耗**：车速 ≥3 km/h 开始行程，按 1 秒周期积分 `总压 × |电流|`（充电时不计），里程取总里程差；估算续航 = `SOC × 38.88 kWh × SoH ÷ 参考百公里电耗 × 100`。
 
 > 早期尝试过 `ServiceManager → IBinder.transact` 直连 autoservice，会被服务端 `SecurityException` 拒绝，已放弃。
 
@@ -154,18 +163,18 @@ BYD SDK (android.hardware.bydauto.*) ──► 只读字段 (dev, fid) ──►
 │   │   └── mipmap-anydpi-v26/ic_launcher(_round).xml
 │   └── src/com/bms/monitor/
 │       ├── BmsReader.java          BydPermissionContext + 反射 BYD SDK 读取字段
-│       ├── BmsData.java            字段表、1 秒采集、派生值、充电采样
+│       ├── BmsData.java            字段表、1 秒采集、派生值、行程统计与估算续航、充电采样
 │       ├── Ui.java                 扁平 Material 配色 / 圆角 / Ripple / 控件工厂
-│       ├── MainActivity.java       主界面（电耗主卡片+小字小项、时速卡片、长按拖拽、横竖屏自适应）
+│       ├── MainActivity.java       主界面（电耗卡片+时速卡片含行程/估算续航、长按拖拽、横竖屏自适应）
 │       ├── MoreActivity.java       更多信息页（设置菜单 + 横竖屏三电明细）
 │       ├── AppSettings.java        设置持久化（bms_settings：boot_autostart）
 │       ├── BootReceiver.java       开机广播接收器，自动打开充电助手
-│       ├── ChargeStore.java        充电记录采样、积分统计、当前记录 + 历史归档
-│       ├── LineChartView.java      自绘扁平双 Y 轴多曲线图（可固定纵轴 0–100）
-│       ├── ChargeActivity.java     充电助手页面（横竖屏自适应 + 历史记录入口）
+│       ├── ChargeStore.java        充电记录采样、积分统计、每分钟充入速率、当前记录 + 历史归档（<5% 过滤）
+│       ├── LineChartView.java      自绘扁平双 Y 轴多曲线图（规整刻度、图例实时数值、触摸十字光标）
+│       ├── ChargeActivity.java     充电助手页面（大字号功率主卡片 + 速率指标 + 横竖屏自适应）
 │       ├── HistoryActivity.java    历史充电记录列表（点按看详情，长按删除）
 │       └── HistoryDetailActivity.java  单条历史记录摘要 + 两幅曲线
-├── apk/bms-monitor-v1.8.apk        已构建安装包
+├── apk/bms-monitor-v1.9.apk        已构建安装包
 ├── docs/                           实测报告、调研笔记、探测 CSV、界面截图
 ├── firmware/                       本固件 BYD 常量表（纯文本派生数据，无固件二进制）
 └── tools/                          ADB 只读探针 + vdex/cdex 解析与反汇编脚本
@@ -176,17 +185,17 @@ BYD SDK (android.hardware.bydauto.*) ──► 只读字段 (dev, fid) ──►
 | 文件 | 职责 |
 |---|---|
 | `BmsReader.java` | `BydPermissionContext` 放行 `BYDAUTO_*` 权限检查；反射 `BYDAutoStatisticDevice` 等设备类；按 `(tx, dev, fid)` 读取 `int`/`float`（IEEE754 位模式） |
-| `BmsData.java` | 全局单例数据仓库：字段表（`F[]`）、每秒刷新、`ok/val/txt/derivedTxt`、直冷状态、充电采样 |
+| `BmsData.java` | 全局单例数据仓库：字段表（`F[]`）、每秒刷新、`ok/val/txt/derivedTxt`、直冷状态、充电采样；行程统计（`∫U×I dt`、总里程差、`bms_trip` 持久化）与估算续航 |
 | `Ui.java` | 扁平 Material 深色配色、圆角/Ripple 背景、文本/按钮/卡片控件工厂 |
-| `MainActivity.java` | 扁平首页：电耗主卡片（下方小字：电流/电压/电池温度 + 明细行）+ 时速卡片，长按拖拽交换 + `bms_layout` 持久化，横竖屏自适应 |
+| `MainActivity.java` | 扁平首页：电耗主卡片（下方小字：电流/电压/电池温度 + 明细行）+ 时速卡片（下方小字：行程里程/行程电耗/估算续航 + 可用电量/参考电耗/BMS 续航明细行），长按拖拽交换 + `bms_layout` 持久化，横竖屏自适应 |
 | `MoreActivity.java` | 设置菜单（开机自动打开充电助手开关）+ 三电明细（横屏双列 / 竖屏单列） |
 | `AppSettings.java` | 设置持久化（`bms_settings` / `boot_autostart`） |
 | `BootReceiver.java` | 开机广播触发，按设置启动首页 + 充电助手（返回可回首页） |
-| `ChargeStore.java` | 自动/手动起止判定、2 秒一点采样、电量积分、峰值/平均功率；写 `charge_last.csv` 并归档到 `charge_history/`（最多 100 条） |
-| `LineChartView.java` | 多曲线、左右双 Y 轴、固定纵轴范围、最小量程、图例、网格、时间轴、末点高亮与数值标注 |
-| `ChargeActivity.java` | 横屏左栏状态/统计/操作 + 右栏双曲线；竖屏纵向滚动；历史记录入口 |
-| `HistoryActivity.java` | 历史充电记录列表，点按进入详情，长按删除（`AlertDialog` 确认） |
-| `HistoryDetailActivity.java` | 单条历史记录摘要（横屏 6 列 / 竖屏 3×2）+ 两幅历史曲线（SOC 纵轴固定 0–100） |
+| `ChargeStore.java` | 自动/手动起止判定、2 秒一点采样（含 BMS 续航）、电量积分、峰值/平均功率、每分钟充入电量/续航（短时段按标称 km/kWh 平滑）；写 `charge_last.csv` 并归档到 `charge_history/`（最多 100 条，列表自动屏蔽 SOC 增长 <5% 的碎片记录） |
+| `LineChartView.java` | 多曲线、左右双 Y 轴、固定纵轴范围、1/2/2.5/5 规整刻度（严格 4 等分）、最小可视跨度、图例实时数值、触摸十字光标与时间标签 |
+| `ChargeActivity.java` | 大字号「充电功率」主卡片 + 每分钟充入电量/续航指标；横屏左栏（主卡片/操作/统计/状态）+ 右栏双曲线；竖屏纵向滚动；历史记录入口 |
+| `HistoryActivity.java` | 历史充电记录列表（自动屏蔽 SOC 增长 <5% 的记录），点按进入详情，长按删除（`AlertDialog` 确认） |
+| `HistoryDetailActivity.java` | 单条历史记录摘要（含每分钟充入电量/续航、续航增加；横屏 3 列 / 竖屏 2 列）+ 两幅历史曲线（SOC 纵轴固定 0–100，可触摸查看） |
 
 ---
 
@@ -204,7 +213,7 @@ app/toolchain/plat/android-13/android.jar   或设置环境变量 ANDROID_PLATFO
 ```powershell
 cd app
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
-# 输出: apk\bms-monitor-v1.8.apk
+# 输出: apk\bms-monitor-v1.9.apk
 ```
 
 修改版本号：编辑 `AndroidManifest.xml` 的 `versionCode/versionName` 与 `build.ps1` 的 `-OutName`。

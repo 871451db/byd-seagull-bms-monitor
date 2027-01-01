@@ -4,7 +4,7 @@
 #   JAVA_HOME / ANDROID_BUILD_TOOLS / ANDROID_PLATFORM_JAR.
 param(
     [string]$Toolchain = (Join-Path $PSScriptRoot 'toolchain'),
-    [string]$OutName = 'bms-monitor-v1.8.apk'
+    [string]$OutName = 'bms-monitor-v1.9.apk'
 )
 $ErrorActionPreference = 'Continue'
 $root = $PSScriptRoot

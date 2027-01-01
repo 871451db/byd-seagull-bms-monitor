@@ -16,7 +16,12 @@ import android.widget.Toast;
 import java.util.ArrayList;
 import java.util.Locale;
 
-/** 充电助手：自动/手动记录充电过程，曲线展示电量、温度、功率、电流变化；支持横竖屏与历史记录。 */
+/**
+ * 充电助手 v1.9：
+ * - 顶部「充电功率」主卡片（大字号）+ 每分钟充入电量/续航两枚速率指标；
+ * - 下方趋势图（SOC·功率 / 温度·电流），支持触摸查看任意时刻数值；
+ * - 当前状态与本次统计；支持横竖屏自适应与历史充电记录。
+ */
 public class ChargeActivity extends Activity {
 
     private static final int C_SOC = Ui.PRIMARY;
@@ -29,8 +34,9 @@ public class ChargeActivity extends Activity {
     private BmsData data;
     private final Handler handler = new Handler();
     private TextView statusView;
-    private TextView vGun, vBms, vType, vSoc, vTemp, vVolt, vCurr, vPwr, vCool, vCoolOn;
-    private TextView vDur, vSocChg, vTempChg, vEnergy, vAvgP, vPts;
+    private TextView vPwrBig, vHeroSub, vKwhRate, vKmRate;
+    private TextView vGun, vBms, vType, vTemp, vCool, vCoolOn;
+    private TextView vDur, vSocChg, vRangeChg, vTempChg, vEnergy, vAvgP, vPts;
     private TextView btnStart, btnHistory;
     private LineChartView chart1, chart2;
     private boolean prevRecording = false;
@@ -61,7 +67,7 @@ public class ChargeActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Ui.BG);
-        root.setPadding(pad, Ui.dp(this, 10), pad, Ui.dp(this, 10));
+        root.setPadding(pad, Ui.dp(this, 8), pad, Ui.dp(this, 8));
 
         // 顶栏
         LinearLayout header = new LinearLayout(this);
@@ -89,46 +95,48 @@ public class ChargeActivity extends Activity {
         root.addView(header);
 
         LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        bodyLp.topMargin = Ui.dp(this, 10);
+        bodyLp.topMargin = Ui.dp(this, 8);
 
         if (landscape) {
             LinearLayout body = new LinearLayout(this);
             body.setOrientation(LinearLayout.HORIZONTAL);
 
             ScrollView leftSv = new ScrollView(this);
+            leftSv.setVerticalScrollBarEnabled(false);
             LinearLayout leftContent = buildLeftColumn();
-            leftContent.setPadding(0, 0, Ui.dp(this, 8), 0);
+            leftContent.setPadding(0, 0, Ui.dp(this, 10), 0);
             leftSv.addView(leftContent, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             leftSv.setClipToPadding(false);
             body.addView(leftSv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.37f));
 
             LinearLayout right = new LinearLayout(this);
             right.setOrientation(LinearLayout.VERTICAL);
-            right.addView(sectionTitle("电量 SOC（%）· 充电功率（kW）", false));
             chart1 = makeChart();
             right.addView(chart1, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
 
-            right.addView(sectionTitle("电池温度（℃）· 电流（A）", true));
             chart2 = makeChart();
-            right.addView(chart2, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            LinearLayout.LayoutParams c2lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            c2lp.topMargin = Ui.dp(this, 10);
+            right.addView(chart2, c2lp);
 
             body.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.63f));
             root.addView(body, bodyLp);
         } else {
             ScrollView sv = new ScrollView(this);
+            sv.setVerticalScrollBarEnabled(false);
             LinearLayout content = new LinearLayout(this);
             content.setOrientation(LinearLayout.VERTICAL);
+            content.setPadding(0, 0, 0, Ui.dp(this, 12));
+
             content.addView(buildLeftColumn());
 
-            content.addView(sectionTitle("电量 SOC（%）· 充电功率（kW）", true));
+            content.addView(sectionTitle("趋势图（可触摸查看数值）", true));
             chart1 = makeChart();
-            LinearLayout.LayoutParams c1 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 220));
-            content.addView(chart1, c1);
+            content.addView(chart1, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 240)));
 
-            content.addView(sectionTitle("电池温度（℃）· 电流（A）", true));
             chart2 = makeChart();
-            LinearLayout.LayoutParams c2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 220));
-            c2.bottomMargin = Ui.dp(this, 10);
+            LinearLayout.LayoutParams c2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 250));
+            c2.topMargin = Ui.dp(this, 10);
             content.addView(chart2, c2);
 
             sv.addView(content, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -140,7 +148,7 @@ public class ChargeActivity extends Activity {
     private LineChartView makeChart() {
         LineChartView c = new LineChartView(this);
         c.setBackground(Ui.round(this, Ui.SURFACE, 20));
-        c.setEmptyText("开始充电后自动绘制曲线");
+        c.setEmptyText("开始充电后自动绘制趋势图");
         return c;
     }
 
@@ -148,24 +156,65 @@ public class ChargeActivity extends Activity {
         LinearLayout left = new LinearLayout(this);
         left.setOrientation(LinearLayout.VERTICAL);
 
-        left.addView(sectionTitle("当前状态", false));
-        LinearLayout statusCard = makeCard();
-        vGun = addRow(statusCard, "充电枪状态");
-        vBms = addRow(statusCard, "BMS 状态");
-        vType = addRow(statusCard, "电池/充电类型");
-        vSoc = addRow(statusCard, "电池 SOC");
-        vTemp = addRow(statusCard, "电池温度 高/低/均");
-        vVolt = addRow(statusCard, "动力电池总电压");
-        vCurr = addRow(statusCard, "动力电池电流");
-        vPwr = addRow(statusCard, "充电功率");
-        vCool = addRow(statusCard, "直冷状态（电池温控）");
-        vCoolOn = addRow(statusCard, "温控在线信号");
-        left.addView(statusCard, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // 主卡片：充电功率（大字号）+ 每分钟充入电量 / 续航
+        LinearLayout hero = Ui.card(this, 22, landscape ? 18 : 20, landscape ? 14 : 18);
+
+        LinearLayout heroTop = new LinearLayout(this);
+        heroTop.setOrientation(LinearLayout.HORIZONTAL);
+        heroTop.setGravity(Gravity.CENTER_VERTICAL);
+        TextView heroLabel = Ui.text(this, "充电功率", 14, Ui.PRIMARY, true);
+        heroTop.addView(heroLabel, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        TextView heroTag = Ui.text(this, "实时", 11, Ui.TEXT3, false);
+        heroTop.addView(heroTag);
+        hero.addView(heroTop);
+
+        LinearLayout pwrRow = new LinearLayout(this);
+        pwrRow.setOrientation(LinearLayout.HORIZONTAL);
+        pwrRow.setGravity(Gravity.BOTTOM);
+        pwrRow.setPadding(0, Ui.dp(this, 2), 0, 0);
+
+        vPwrBig = Ui.text(this, "—", landscape ? 56 : 60, Ui.TEXT, true);
+        vPwrBig.setSingleLine(true);
+        vPwrBig.setIncludeFontPadding(false);
+        pwrRow.addView(vPwrBig);
+
+        TextView unit = Ui.text(this, "kW", 20, Ui.PRIMARY, true);
+        unit.setPadding(Ui.dp(this, 8), 0, 0, Ui.dp(this, 9));
+        pwrRow.addView(unit);
+        hero.addView(pwrRow);
+
+        vHeroSub = Ui.text(this, "SOC — · — A · — V", 12, Ui.TEXT2, false);
+        vHeroSub.setSingleLine(true);
+        vHeroSub.setPadding(0, Ui.dp(this, 6), 0, 0);
+        hero.addView(vHeroSub);
+
+        View div = new View(this);
+        div.setBackgroundColor(Ui.DIVIDER);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 1));
+        dlp.topMargin = Ui.dp(this, 12);
+        dlp.bottomMargin = Ui.dp(this, 10);
+        hero.addView(div, dlp);
+
+        LinearLayout tiles = new LinearLayout(this);
+        tiles.setOrientation(LinearLayout.HORIZONTAL);
+
+        LinearLayout t1 = makeRateTile("每分钟充入电量");
+        vKwhRate = (TextView) t1.getChildAt(1);
+        tiles.addView(t1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout t2 = makeRateTile("每分钟充入续航");
+        vKmRate = (TextView) t2.getChildAt(1);
+        LinearLayout.LayoutParams t2lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        t2lp.leftMargin = Ui.dp(this, 12);
+        tiles.addView(t2, t2lp);
+
+        hero.addView(tiles);
+        left.addView(hero, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
         // 操作按钮：开始/停止 + 历史记录
         LinearLayout actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 46));
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 44));
         alp.topMargin = Ui.dp(this, 10);
 
         btnStart = Ui.button(this, "开始充电记录", true, 14);
@@ -199,50 +248,75 @@ public class ChargeActivity extends Activity {
         actions.addView(btnHistory, hlp);
         left.addView(actions, alp);
 
+        // 本次统计
         left.addView(sectionTitle("本次充电记录", true));
         LinearLayout statCard = makeCard();
         vDur = addRow(statCard, "已记录时长");
         vSocChg = addRow(statCard, "SOC 变化");
+        vRangeChg = addRow(statCard, "续航变化");
         vTempChg = addRow(statCard, "最高温度变化");
         vEnergy = addRow(statCard, "充入电量（估算）");
         vAvgP = addRow(statCard, "平均功率");
         vPts = addRow(statCard, "曲线采样点");
         left.addView(statCard, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView coolNote = Ui.text(this, "海鸥为直冷散热：状态码 0=关闭 · 1=温控工作中 · 2=待机/未触发。", 11, Ui.TEXT3, false);
-        coolNote.setPadding(Ui.dp(this, 2), Ui.dp(this, 8), Ui.dp(this, 2), 0);
-        coolNote.setLineSpacing(0, 1.2f);
-        left.addView(coolNote);
+        // 当前状态
+        left.addView(sectionTitle("充电状态", true));
+        LinearLayout statusCard = makeCard();
+        vGun = addRow(statusCard, "充电枪状态");
+        vBms = addRow(statusCard, "BMS 状态");
+        vType = addRow(statusCard, "电池/充电类型");
+        vTemp = addRow(statusCard, "电池温度 高/低/均");
+        vCool = addRow(statusCard, "直冷状态（电池温控）");
+        vCoolOn = addRow(statusCard, "温控在线信号");
+        left.addView(statusCard, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView hintView = Ui.text(this, "驻车且电流 ≥ 3 A 时自动开始记录，电流回落到 1 A 以下 15 秒自动停止；记录结束会自动保存到历史记录。", 11, Ui.TEXT3, false);
-        hintView.setPadding(Ui.dp(this, 2), Ui.dp(this, 4), Ui.dp(this, 2), 0);
-        hintView.setLineSpacing(0, 1.2f);
-        left.addView(hintView);
+        TextView note = Ui.text(this,
+                "海鸥为直冷散热：状态码 0=关闭 · 1=温控工作中 · 2=待机/未触发。"
+                        + "驻车且电流 ≥ 3 A 时自动开始记录，电流回落到 1 A 以下 15 秒自动停止；"
+                        + "历史记录自动屏蔽 SOC 增长不足 5% 的碎片充电。",
+                11, Ui.TEXT3, false);
+        note.setPadding(Ui.dp(this, 2), Ui.dp(this, 10), Ui.dp(this, 2), 0);
+        note.setLineSpacing(0, 1.22f);
+        left.addView(note);
         return left;
     }
 
+    private LinearLayout makeRateTile(String label) {
+        LinearLayout tile = new LinearLayout(this);
+        tile.setOrientation(LinearLayout.VERTICAL);
+        TextView l = Ui.text(this, label, 11, Ui.TEXT3, false);
+        l.setSingleLine(true);
+        tile.addView(l);
+        TextView v = Ui.text(this, "—", 21, Ui.TEXT, true);
+        v.setSingleLine(true);
+        v.setPadding(0, Ui.dp(this, 3), 0, 0);
+        tile.addView(v);
+        return tile;
+    }
+
     private TextView sectionTitle(String text, boolean topMargin) {
-        TextView t = Ui.text(this, text, 13, Ui.PRIMARY, true);
+        TextView t = Ui.text(this, text, 12, Ui.PRIMARY, true);
         if (topMargin) t.setPadding(Ui.dp(this, 2), Ui.dp(this, 12), 0, Ui.dp(this, 5));
         else t.setPadding(Ui.dp(this, 2), 0, 0, Ui.dp(this, 5));
         return t;
     }
 
     private LinearLayout makeCard() {
-        return Ui.card(this, 20, 14, 8);
+        return Ui.card(this, 20, landscape ? 16 : 18, landscape ? 10 : 12);
     }
 
     private TextView addRow(LinearLayout card, String label) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(0, Ui.dp(this, 2), 0, Ui.dp(this, 2));
+        row.setPadding(0, Ui.dp(this, landscape ? 2 : 3), 0, Ui.dp(this, landscape ? 2 : 3));
 
-        TextView l = Ui.text(this, label, 13, Ui.TEXT2, false);
+        TextView l = Ui.text(this, label, landscape ? 13 : 14, Ui.TEXT2, false);
         l.setSingleLine(true);
         row.addView(l, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView v = Ui.text(this, "—", 14, Ui.TEXT, true);
+        TextView v = Ui.text(this, "—", landscape ? 14 : 15, Ui.TEXT, true);
         v.setGravity(Gravity.END);
         v.setSingleLine(true);
         row.addView(v, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f));
@@ -272,20 +346,35 @@ public class ChargeActivity extends Activity {
         statusView.setText(data.statusText);
         ChargeStore cs = data.charge;
 
+        // 主功率
+        boolean hasPower = data.ok[BmsData.I_PACK_V] && data.ok[BmsData.I_CURR];
+        double pwr = hasPower ? Math.abs(data.val[BmsData.I_PACK_V] * data.val[BmsData.I_CURR]) / 1000.0 : Double.NaN;
+        vPwrBig.setText(hasPower ? String.format(Locale.US, "%.1f", pwr) : "—");
+        if (hasPower) vPwrBig.setTextColor(cs.recording ? Ui.PRIMARY : Ui.TEXT);
+        else vPwrBig.setTextColor(Ui.TEXT);
+
+        String soc = data.ok[BmsData.I_SOC] ? String.format(Locale.US, "%.1f%%", data.val[BmsData.I_SOC]) : "—";
+        String curr = data.ok[BmsData.I_CURR] ? String.format(Locale.US, "%.1f A", data.val[BmsData.I_CURR]) : "—";
+        String volt = data.ok[BmsData.I_PACK_V] ? String.format(Locale.US, "%.0f V", data.val[BmsData.I_PACK_V]) : "—";
+        vHeroSub.setText("SOC " + soc + " · 电流 " + curr + " · 总压 " + volt);
+
+        // 每分钟充入电量 / 续航
+        boolean haveRec = cs.recording || cs.hasData();
+        if (haveRec && (cs.durationSec() >= 10 || !cs.recording)) {
+            vKwhRate.setText(String.format(Locale.US, "%.2f kWh", Math.max(0, cs.kwhPerMin())));
+            double kmMin = cs.kmPerMin();
+            if (Double.isNaN(kmMin) || Math.abs(kmMin) > 100) vKmRate.setText("—");
+            else vKmRate.setText(String.format(Locale.US, "%+.1f km", kmMin));
+        } else {
+            vKwhRate.setText("—");
+            vKmRate.setText("—");
+        }
+
+        // 状态卡
         vGun.setText(data.txt[BmsData.I_GUN]);
         vBms.setText(data.txt[BmsData.I_BMS]);
         vType.setText(data.txt[BmsData.I_TYPE]);
-        vSoc.setText(data.txt[BmsData.I_SOC]);
         vTemp.setText(fmt0(BmsData.I_TMAX) + " / " + fmt0(BmsData.I_TMIN) + " / " + fmt0(BmsData.I_TAVG) + " ℃");
-        vVolt.setText(data.txt[BmsData.I_PACK_V]);
-        vCurr.setText(data.txt[BmsData.I_CURR]);
-
-        if (data.ok[BmsData.I_PACK_V] && data.ok[BmsData.I_CURR]) {
-            double p = Math.abs(data.val[BmsData.I_PACK_V] * data.val[BmsData.I_CURR]) / 1000.0;
-            vPwr.setText(String.format(Locale.US, "%.2f kW", p));
-        } else {
-            vPwr.setText("—");
-        }
 
         if (data.ok[BmsData.I_TCTL]) {
             int s = (int) Math.round(data.val[BmsData.I_TCTL]);
@@ -333,6 +422,7 @@ public class ChargeActivity extends Activity {
         }
         prevRecording = cs.recording;
 
+        // 本次统计
         int dur = cs.durationSec();
         vDur.setText(String.format(Locale.US, "%02d:%02d:%02d", dur / 3600, (dur % 3600) / 60, dur % 60));
 
@@ -340,9 +430,20 @@ public class ChargeActivity extends Activity {
                 ? cs.pts.get(cs.pts.size() - 1).soc
                 : (data.ok[BmsData.I_SOC] ? (float) data.val[BmsData.I_SOC] : Float.NaN);
         if (!Float.isNaN(cs.startSoc) && !Float.isNaN(socNow)) {
-            vSocChg.setText(String.format(Locale.US, "%.1f%% → %.1f%%  (+%.1f)", cs.startSoc, socNow, socNow - cs.startSoc));
+            vSocChg.setText(String.format(Locale.US, "%.1f%% → %.1f%%  (%+.1f)", cs.startSoc, socNow, socNow - cs.startSoc));
         } else {
             vSocChg.setText("—");
+        }
+
+        float rangeNow = data.ok[BmsData.I_RANGE] ? (float) data.val[BmsData.I_RANGE]
+                : (!cs.pts.isEmpty() ? cs.pts.get(cs.pts.size() - 1).range : Float.NaN);
+        if (!Float.isNaN(cs.startRange) && !Float.isNaN(rangeNow) && !cs.recording) {
+            rangeNow = cs.pts.isEmpty() ? rangeNow : cs.pts.get(cs.pts.size() - 1).range;
+        }
+        if (!Float.isNaN(cs.startRange) && !Float.isNaN(rangeNow)) {
+            vRangeChg.setText(String.format(Locale.US, "%.0f → %.0f km  (%+.0f)", cs.startRange, rangeNow, rangeNow - cs.startRange));
+        } else {
+            vRangeChg.setText("—");
         }
 
         float tmaxNow = data.ok[BmsData.I_TMAX] ? (float) data.val[BmsData.I_TMAX] : Float.NaN;
@@ -379,16 +480,16 @@ public class ChargeActivity extends Activity {
             pwr[i] = p.pwr;
             tmax[i] = p.tmax;
             tmin[i] = p.tmin;
-            curr[i] = p.curr;
+            curr[i] = Math.abs(p.curr);
         }
         // SOC 纵轴固定 0–100
         chart1.setAxisRange(0, 0, 100);
         chart1.setData(ts,
-                new LineChartView.Series("SOC %", C_SOC, 0, soc),
-                new LineChartView.Series("功率 kW", C_PWR, 1, pwr));
+                new LineChartView.Series("SOC", C_SOC, 0, soc, "%.1f%%"),
+                new LineChartView.Series("功率", C_PWR, 1, pwr, "%.1f kW"));
         chart2.setData(ts,
-                new LineChartView.Series("最高温 ℃", C_TMAX, 0, tmax),
-                new LineChartView.Series("最低温 ℃", C_TMIN, 0, tmin),
-                new LineChartView.Series("电流 A", C_CURR, 1, curr));
+                new LineChartView.Series("最高温", C_TMAX, 0, tmax, "%.0f℃"),
+                new LineChartView.Series("最低温", C_TMIN, 0, tmin, "%.0f℃"),
+                new LineChartView.Series("电流", C_CURR, 1, curr, "%.0f A"));
     }
 }

@@ -31,6 +31,7 @@ public class MainActivity extends Activity {
         View root;
         TextView label, value, unit, sub;
         View smallBox;
+        final TextView[] sLabel = new TextView[3];
         final TextView[] sVal = new TextView[3];
         TextView detail;
     }
@@ -130,7 +131,7 @@ public class MainActivity extends Activity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
         card.setBackground(Ui.round(this, Ui.SURFACE, 24));
-        card.setPadding(Ui.dp(this, 24), Ui.dp(this, landscape ? 18 : 22), Ui.dp(this, 24), Ui.dp(this, landscape ? 18 : 22));
+        card.setPadding(Ui.dp(this, 24), Ui.dp(this, landscape ? 14 : 20), Ui.dp(this, 24), Ui.dp(this, landscape ? 14 : 20));
         card.setClickable(true);
 
         TextView l = Ui.text(this, M_LABEL[slot], 15, Ui.TEXT2, true);
@@ -156,10 +157,10 @@ public class MainActivity extends Activity {
         s.setPadding(0, Ui.dp(this, 2), 0, 0);
         card.addView(s);
 
-        // 小项区（仅电耗卡片显示）：电流 / 电压 / 电池温度以小字排在电耗下方
+        // 小项区：电耗卡片为 电流/电压/电池温度；时速卡片为 行程里程/行程电耗/估算续航
         LinearLayout smallBox = new LinearLayout(this);
         smallBox.setOrientation(LinearLayout.VERTICAL);
-        smallBox.setPadding(0, Ui.dp(this, 10), 0, 0);
+        smallBox.setPadding(0, Ui.dp(this, 8), 0, 0);
 
         View divider = new View(this);
         divider.setBackgroundColor(Ui.DIVIDER);
@@ -167,8 +168,9 @@ public class MainActivity extends Activity {
 
         LinearLayout srow = new LinearLayout(this);
         srow.setOrientation(LinearLayout.HORIZONTAL);
-        srow.setPadding(0, Ui.dp(this, 10), 0, 0);
+        srow.setPadding(0, Ui.dp(this, 8), 0, 0);
         String[] labels = new String[]{"电流", "电压", "电池温度"};
+        TextView[] sls = new TextView[3];
         TextView[] svs = new TextView[3];
         for (int i = 0; i < labels.length; i++) {
             LinearLayout cell = new LinearLayout(this);
@@ -176,7 +178,9 @@ public class MainActivity extends Activity {
             cell.setGravity(Gravity.CENTER_VERTICAL);
 
             TextView sl = Ui.text(this, labels[i], 13, Ui.TEXT3, false);
+            sl.setSingleLine(true);
             cell.addView(sl);
+            sls[i] = sl;
 
             TextView sv = Ui.text(this, "—", 15, Ui.TEXT, true);
             sv.setSingleLine(true);
@@ -190,7 +194,7 @@ public class MainActivity extends Activity {
 
         TextView detail = Ui.text(this, " ", 12, Ui.TEXT3, false);
         detail.setSingleLine(true);
-        detail.setPadding(0, Ui.dp(this, 5), 0, 0);
+        detail.setPadding(0, Ui.dp(this, 4), 0, 0);
         smallBox.addView(detail);
 
         card.addView(smallBox);
@@ -202,7 +206,10 @@ public class MainActivity extends Activity {
         c.unit = u;
         c.sub = s;
         c.smallBox = smallBox;
-        for (int i = 0; i < 3; i++) c.sVal[i] = svs[i];
+        for (int i = 0; i < 3; i++) {
+            c.sLabel[i] = sls[i];
+            c.sVal[i] = svs[i];
+        }
         c.detail = detail;
         cards[slot] = c;
         slotViews[slot] = card;
@@ -238,7 +245,7 @@ public class MainActivity extends Activity {
     private void layoutWeights() {
         if (!landscape) return;
         for (int slot = 0; slot < CARD_COUNT; slot++) {
-            float w = order[slot] == M_KWH ? 1.25f : 0.75f;
+            float w = order[slot] == M_KWH ? 1.15f : 0.85f;
             if (slotLp[slot] != null && slotLp[slot].weight != w) {
                 slotLp[slot].weight = w;
                 slotViews[slot].setLayoutParams(slotLp[slot]);
@@ -341,6 +348,7 @@ public class MainActivity extends Activity {
         c.unit.setText(M_UNIT[m]);
         if (m == M_KWH) {
             c.smallBox.setVisibility(View.VISIBLE);
+            setSmallLabels(c, "电流", "电压", "电池温度");
             if (data.derivedOk[BmsData.D_KWH100]) {
                 c.value.setText(data.derivedTxt[BmsData.D_KWH100]);
                 c.sub.setText("累计 " + data.txt[BmsData.I_KWH]);
@@ -358,15 +366,42 @@ public class MainActivity extends Activity {
                     + " · 平均 " + fmtInt(BmsData.I_TAVG, "℃");
             c.detail.setText(detail);
         } else if (m == M_SPEED) {
-            c.smallBox.setVisibility(View.GONE);
-            if (data.ok[BmsData.I_SPEED]) {
+            c.smallBox.setVisibility(View.VISIBLE);
+            setSmallLabels(c, "行程里程", "行程电耗", "估算续航");
+            boolean hasSpeed = data.ok[BmsData.I_SPEED];
+            if (hasSpeed) {
                 c.value.setText(String.format(Locale.US, "%.0f", data.val[BmsData.I_SPEED]));
-                c.sub.setText("实时车速");
+                c.sub.setText(data.tripActive ? "实时车速 · 行程中" : "实时车速");
             } else {
                 c.value.setText("—");
                 c.sub.setText("本车固件未提供");
             }
+            boolean hasTrip = data.hasTripData();
+            c.sVal[0].setText(hasTrip ? String.format(Locale.US, "%.1f km", data.tripKm) : "—");
+            c.sVal[1].setText(hasTrip && data.tripKwh > 0 ? String.format(Locale.US, "%.2f kWh", data.tripKwh) : "—");
+            boolean estOk = !Double.isNaN(data.estRangeKm) && data.estRangeKm > 0;
+            if (estOk) c.sVal[2].setText(String.format(Locale.US, "≈%.0f km", data.estRangeKm));
+            else if (data.ok[BmsData.I_RANGE]) c.sVal[2].setText(String.format(Locale.US, "%.0f km", data.val[BmsData.I_RANGE]));
+            else c.sVal[2].setText("—");
+
+            StringBuilder det = new StringBuilder();
+            if (!Double.isNaN(data.remainKwh)) det.append("可用 ").append(String.format(Locale.US, "%.1f kWh", data.remainKwh));
+            if (!Double.isNaN(data.avgKwh100)) {
+                if (det.length() > 0) det.append(" · ");
+                det.append("按 ").append(String.format(Locale.US, "%.1f kWh/100km", data.avgKwh100)).append(" 估算");
+            }
+            if (data.ok[BmsData.I_RANGE]) {
+                if (det.length() > 0) det.append(" · ");
+                det.append("BMS 续航 ").append(String.format(Locale.US, "%.0f km", data.val[BmsData.I_RANGE]));
+            }
+            c.detail.setText(det.length() == 0 ? "等待行驶数据后估算" : det.toString());
         }
+    }
+
+    private void setSmallLabels(Card c, String a, String b, String d) {
+        if (!a.contentEquals(c.sLabel[0].getText())) c.sLabel[0].setText(a);
+        if (!b.contentEquals(c.sLabel[1].getText())) c.sLabel[1].setText(b);
+        if (!d.contentEquals(c.sLabel[2].getText())) c.sLabel[2].setText(d);
     }
 
     private String fmtInt(int idx, String unit) {

@@ -2,15 +2,25 @@ package com.bms.monitor;
 
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.DashPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewParent;
 
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.Locale;
 
-/** 轻量扁平风格曲线图：多曲线、左右双 Y 轴、可固定坐标轴范围（如 SOC 0–100）、末点数值标注。 */
+/**
+ * 扁平风格趋势图：
+ * - 多曲线、左右双 Y 轴，自动取整刻度（1/2/2.5/5×10^n）；
+ * - 顶部图例直接显示每条曲线当前（或选中点）的数值，避免曲线末端标注重叠；
+ * - 触摸/拖动可查看任意时刻的数值，松手恢复显示最新值；
+ * - 支持固定坐标轴范围（如 SOC 固定 0–100）。
+ */
 public final class LineChartView extends View {
 
     public static final class Series {
@@ -18,12 +28,18 @@ public final class LineChartView extends View {
         public final int color;
         public final int axis; // 0 左轴，1 右轴
         public final float[] v;
+        public final String fmt;
 
-        public Series(String name, int color, int axis, float[] v) {
+        public Series(String name, int color, int axis, float[] v, String fmt) {
             this.name = name;
             this.color = color;
             this.axis = axis;
             this.v = v;
+            this.fmt = fmt;
+        }
+
+        public Series(String name, int color, int axis, float[] v) {
+            this(name, color, axis, v, "%.1f");
         }
     }
 
@@ -32,23 +48,45 @@ public final class LineChartView extends View {
     private String empty = "等待充电数据…";
     private final float density;
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint smallPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint gridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint vGridPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint linePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint cursorPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private boolean fixedL = false, fixedR = false;
     private float fixLMin = 0, fixLMax = 100, fixRMin = 0, fixRMax = 100;
+
+    // 最近一次绘制的绘图区（用于触摸取点）
+    private float plotL, plotR, plotT, plotB;
+    private int plotN = 0;
+    private int selIdx = -1;
+
+    private static final int TICKS = 4;
 
     public LineChartView(Context c) {
         super(c);
         density = c.getResources().getDisplayMetrics().density;
         gridPaint.setColor(Ui.DIVIDER);
         gridPaint.setStrokeWidth(dp(1));
+        gridPaint.setStyle(Paint.Style.STROKE);
+        vGridPaint.setColor(Ui.DIVIDER);
+        vGridPaint.setAlpha(110);
+        vGridPaint.setStrokeWidth(dp(1));
+        vGridPaint.setStyle(Paint.Style.STROKE);
+        vGridPaint.setPathEffect(new DashPathEffect(new float[]{dp(3), dp(5)}, 0));
         textPaint.setColor(Ui.TEXT3);
-        textPaint.setTextSize(dp(11));
+        textPaint.setTextSize(dp(10.5f));
+        smallPaint.setColor(Ui.TEXT3);
+        smallPaint.setTextSize(dp(9.5f));
         linePaint.setStyle(Paint.Style.STROKE);
         linePaint.setStrokeCap(Paint.Cap.ROUND);
         linePaint.setStrokeJoin(Paint.Join.ROUND);
+        cursorPaint.setColor(Ui.TEXT2);
+        cursorPaint.setStrokeWidth(dp(1));
+        cursorPaint.setStyle(Paint.Style.STROKE);
+        setFocusable(false);
     }
 
     public void setEmptyText(String s) {
@@ -69,6 +107,7 @@ public final class LineChartView extends View {
     public void setData(long[] t, Series... series) {
         times = t == null ? new long[0] : t;
         ss = series == null ? new Series[0] : series;
+        if (selIdx >= times.length) selIdx = -1;
         invalidate();
     }
 
@@ -77,23 +116,52 @@ public final class LineChartView extends View {
     }
 
     @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        int n = Math.min(times.length, maxSeriesLen());
+        if (n < 2 || plotN < 2 || plotR <= plotL) return false;
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_MOVE: {
+                float x = e.getX();
+                if (x < plotL - dp(12) || x > plotR + dp(12)) {
+                    if (selIdx >= 0) { selIdx = -1; invalidate(); }
+                    return false;
+                }
+                int idx = Math.round((x - plotL) / (plotR - plotL) * (n - 1));
+                if (idx < 0) idx = 0;
+                if (idx > n - 1) idx = n - 1;
+                if (idx != selIdx) {
+                    selIdx = idx;
+                    invalidate();
+                }
+                ViewParent p = getParent();
+                if (p != null) p.requestDisallowInterceptTouchEvent(true);
+                return true;
+            }
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL: {
+                if (selIdx >= 0) {
+                    selIdx = -1;
+                    invalidate();
+                }
+                return true;
+            }
+        }
+        return super.onTouchEvent(e);
+    }
+
+    private int maxSeriesLen() {
+        int m = 0;
+        for (Series s : ss) if (s.v.length > m) m = s.v.length;
+        return m;
+    }
+
+    @Override
     protected void onDraw(Canvas canvas) {
         int W = getWidth(), H = getHeight();
         if (W <= 0 || H <= 0) return;
 
-        // 图例
-        float lx = dp(14), ly = dp(20);
-        textPaint.setTextAlign(Paint.Align.LEFT);
-        textPaint.setTextSize(dp(11));
-        for (Series s : ss) {
-            if (s.v.length == 0 || !hasValid(s.v)) continue;
-            dotPaint.setColor(s.color);
-            canvas.drawCircle(lx + dp(4), ly - dp(4), dp(3.5), dotPaint);
-            canvas.drawText(s.name, lx + dp(12), ly, textPaint);
-            lx += dp(12) + textPaint.measureText(s.name) + dp(16);
-        }
-
-        // 范围
+        // 1) 计算范围
         double lmin = Double.MAX_VALUE, lmax = -Double.MAX_VALUE;
         double rmin = Double.MAX_VALUE, rmax = -Double.MAX_VALUE;
         boolean hasL = false, hasR = false;
@@ -113,74 +181,131 @@ public final class LineChartView extends View {
         }
         if (times.length == 0 || (!hasL && !hasR)) {
             textPaint.setTextAlign(Paint.Align.CENTER);
-            textPaint.setTextSize(dp(14));
+            textPaint.setTextSize(dp(13));
             canvas.drawText(empty, W / 2f, H / 2f, textPaint);
+            plotN = 0;
             return;
         }
+
+        double[] lr, rr;
         if (hasL) {
-            if (fixedL) {
-                lmin = fixLMin; lmax = fixLMax;
-            } else {
-                double[] r = autoRange(lmin, lmax, 0.12);
-                lmin = r[0]; lmax = r[1];
-            }
+            lr = fixedL ? fixedRange(fixLMin, fixLMax) : niceRange(lmin, lmax, TICKS);
+            lmin = lr[0]; lmax = lr[1];
+        } else {
+            lr = new double[]{0, 1, 1};
         }
         if (hasR) {
-            if (fixedR) {
-                rmin = fixRMin; rmax = fixRMax;
-            } else {
-                double[] r = autoRange(rmin, rmax, 0.14);
-                rmin = r[0]; rmax = r[1];
-                if (rmin < 0 && rmax > 0 && rmin > -rmax * 0.1) rmin = 0;
-            }
+            rr = fixedR ? fixedRange(fixRMin, fixRMax) : niceRange(rmin, rmax, TICKS);
+            rmin = rr[0]; rmax = rr[1];
+        } else {
+            rr = new double[]{0, 1, 1};
         }
 
-        float padL = dp(40), padR = dp(42), padT = dp(30), padB = dp(22);
+        double lstep = lr[2];
+        double rstep = rr[2];
+
+        // 2) 图例（含当前数值；拖动时显示选中点数值），支持自动换行
+        int showIdx = selIdx >= 0 ? Math.min(selIdx, times.length - 1) : -1;
+        float legendX = dp(14), legendY = dp(20);
+        float legendRowH = dp(17);
+        int legendRows = 1;
+        for (Series s : ss) {
+            if (s.v.length == 0 || !hasValid(s.v)) continue;
+            float val = valueAt(s, showIdx >= 0 ? Math.min(showIdx, s.v.length - 1) : latestValidIndex(s));
+            String valStr = Float.isNaN(val) ? "—" : String.format(Locale.US, s.fmt, val);
+            float nameW = textPaint.measureText(s.name);
+            textPaint.setTextSize(dp(10.5f));
+            float valW = textPaint.measureText(valStr);
+            float itemW = dp(12) + nameW + dp(4) + valW + dp(14);
+            if (legendX + itemW > W - dp(10) && legendX > dp(14)) {
+                legendX = dp(14);
+                legendY += legendRowH;
+                legendRows++;
+            }
+            float cy = legendY - dp(3.6f);
+            dotPaint.setColor(s.color);
+            canvas.drawCircle(legendX + dp(3), cy, dp(3.2f), dotPaint);
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            textPaint.setTextSize(dp(10.5f));
+            textPaint.setColor(Ui.TEXT2);
+            canvas.drawText(s.name, legendX + dp(10), legendY, textPaint);
+            textPaint.setColor(s.color);
+            textPaint.setFakeBoldText(true);
+            canvas.drawText(valStr, legendX + dp(10) + nameW + dp(4), legendY, textPaint);
+            textPaint.setFakeBoldText(false);
+            legendX += itemW;
+        }
+
+        // 3) 绘图区
+        float padL = hasL ? dp(42) : dp(14);
+        float padR = hasR ? dp(44) : dp(14);
+        float padT = legendRows * legendRowH + dp(23);
+        float padB = dp(22);
         float l = padL, r = W - padR, t = padT, b = H - padB;
         if (r - l < dp(40) || b - t < dp(30)) return;
+        plotL = l; plotR = r; plotT = t; plotB = b;
+        plotN = times.length;
 
-        // 网格与刻度
-        final int TICKS = 4;
+        // 4) 横向网格与左右刻度
         for (int i = 0; i <= TICKS; i++) {
             float y = t + (b - t) * i / TICKS;
-            canvas.drawLine(l, y, r, y, gridPaint);
+            if (i > 0 && i < TICKS) canvas.drawLine(l, y, r, y, gridPaint);
+            textPaint.setTextSize(dp(10.5f));
             if (hasL) {
-                double val = lmax - (lmax - lmin) * i / TICKS;
+                double val = lmax - lstep * i;
+                textPaint.setColor(Ui.TEXT3);
                 textPaint.setTextAlign(Paint.Align.RIGHT);
-                canvas.drawText(tick(val, lmax - lmin), l - dp(6), y + dp(4), textPaint);
+                canvas.drawText(fmtTick(val, lstep), l - dp(6), y + dp(3.6f), textPaint);
             }
             if (hasR) {
-                double val = rmax - (rmax - rmin) * i / TICKS;
+                double val = rmax - rstep * i;
+                textPaint.setColor(Ui.TEXT3);
                 textPaint.setTextAlign(Paint.Align.LEFT);
-                canvas.drawText(tick(val, rmax - rmin), r + dp(6), y + dp(4), textPaint);
+                canvas.drawText(fmtTick(val, rstep), r + dp(6), y + dp(3.6f), textPaint);
             }
         }
+        // 底轴
+        canvas.drawLine(l, b, r, b, gridPaint);
 
-        // 时间刻度
-        textPaint.setTextAlign(Paint.Align.LEFT);
-        canvas.drawText(fmtTime(times[0]), l, H - dp(5), textPaint);
-        if (times.length > 2) {
-            textPaint.setTextAlign(Paint.Align.CENTER);
-            canvas.drawText(fmtTime(times[times.length / 2]), (l + r) / 2f, H - dp(5), textPaint);
-        }
-        if (times.length > 1) {
-            textPaint.setTextAlign(Paint.Align.RIGHT);
-            canvas.drawText(fmtTime(times[times.length - 1]), r, H - dp(5), textPaint);
-        }
-
-        // 曲线
+        // 5) 纵向时间网格：开始 / 1/3 / 2/3 / 结束
         int n = times.length;
-        linePaint.setStrokeWidth(dp(2.4));
-        int si = 0;
+        float[] fx = new float[]{0f, 1f / 3f, 2f / 3f, 1f};
+        int[] fi = new int[]{
+                0,
+                n > 1 ? (int) Math.round((n - 1) / 3.0) : 0,
+                n > 1 ? (int) Math.round((n - 1) * 2.0 / 3.0) : 0,
+                Math.max(0, n - 1)
+        };
+        for (int k = 1; k < 3; k++) {
+            if (n > 2) {
+                float x = l + (r - l) * fx[k];
+                canvas.drawLine(x, t, x, b, vGridPaint);
+            }
+        }
+        smallPaint.setTextAlign(Paint.Align.LEFT);
+        canvas.drawText(fmtTime(times[0]), l, H - dp(5), smallPaint);
+        if (n > 2) {
+            smallPaint.setTextAlign(Paint.Align.CENTER);
+            canvas.drawText(fmtTime(times[fi[1]]), l + (r - l) / 3f, H - dp(5), smallPaint);
+            canvas.drawText(fmtTime(times[fi[2]]), l + (r - l) * 2f / 3f, H - dp(5), smallPaint);
+        }
+        if (n > 1) {
+            smallPaint.setTextAlign(Paint.Align.RIGHT);
+            canvas.drawText(fmtTime(times[n - 1]), r, H - dp(5), smallPaint);
+        }
+
+        // 6) 曲线
+        linePaint.setStrokeWidth(dp(2.1f));
         for (Series s : ss) {
             double mn = s.axis == 0 ? lmin : rmin;
             double mx = s.axis == 0 ? lmax : rmax;
-            if (mx - mn < 1e-9) mx = mn + 1;
+            double span = mx - mn;
+            if (span < 1e-9) span = 1;
             int len = Math.min(s.v.length, n);
+            if (len == 0) continue;
             linePaint.setColor(s.color);
             Path path = new Path();
             boolean started = false;
-            int lastIdx = -1;
             for (int i = 0; i < len; i++) {
                 float val = s.v[i];
                 if (Float.isNaN(val)) {
@@ -188,66 +313,136 @@ public final class LineChartView extends View {
                     continue;
                 }
                 float x = n == 1 ? (l + r) / 2f : l + (r - l) * i / (n - 1);
-                float y = (float) (b - (b - t) * (val - mn) / (mx - mn));
+                float y = (float) (b - (b - t) * (val - mn) / span);
                 if (!started) {
                     path.moveTo(x, y);
                     started = true;
                 } else {
                     path.lineTo(x, y);
                 }
-                lastIdx = i;
             }
             canvas.drawPath(path, linePaint);
-            if (lastIdx >= 0) {
-                float val = s.v[lastIdx];
-                float x = n == 1 ? (l + r) / 2f : l + (r - l) * lastIdx / (n - 1);
-                float y = (float) (b - (b - t) * (val - mn) / (mx - mn));
-                dotPaint.setColor(s.color);
-                canvas.drawCircle(x, y, dp(3.5), dotPaint);
-                // 末点数值标注：奇偶交替放在点上方/下方，避免多曲线同高时重叠
-                Paint lp = new Paint(Paint.ANTI_ALIAS_FLAG);
-                lp.setColor(s.color);
-                lp.setTextSize(dp(10.5f));
-                lp.setFakeBoldText(true);
-                boolean below = (si % 2 == 1);
-                float ty = below ? y + dp(15) : y - dp(7);
-                if (!below && ty < t + dp(9)) ty = y + dp(15);
-                if (below && ty > b - dp(2)) ty = y - dp(7);
-                String label = tick(val, mx - mn);
-                if (x - l < dp(36)) {
-                    lp.setTextAlign(Paint.Align.LEFT);
-                    canvas.drawText(label, x + dp(6), ty, lp);
-                } else {
-                    lp.setTextAlign(Paint.Align.RIGHT);
-                    canvas.drawText(label, x - dp(5), ty, lp);
+
+            // 最新点（未选中时）或选中点
+            int idx = showIdx >= 0 ? showIdx : latestValidIndex(s);
+            if (idx >= 0 && idx < len && !Float.isNaN(s.v[idx])) {
+                float val = s.v[idx];
+                float x = n == 1 ? (l + r) / 2f : l + (r - l) * idx / (n - 1);
+                float y = (float) (b - (b - t) * (val - mn) / span);
+                if (showIdx >= 0) {
+                    dotPaint.setColor(Ui.SURFACE);
+                    canvas.drawCircle(x, y, dp(5), dotPaint);
                 }
+                dotPaint.setColor(s.color);
+                canvas.drawCircle(x, y, showIdx >= 0 ? dp(3.4f) : dp(3.0f), dotPaint);
             }
-            si++;
+        }
+
+        // 7) 选中光标线与时间标签
+        if (showIdx >= 0) {
+            float x = n == 1 ? (l + r) / 2f : l + (r - l) * showIdx / (n - 1);
+            canvas.drawLine(x, t, x, b, cursorPaint);
+            String ts = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date(times[showIdx]));
+            textPaint.setTextSize(dp(10));
+            float tw = textPaint.measureText(ts);
+            float bx = x - tw / 2f;
+            if (bx < l) bx = l;
+            if (bx + tw > r) bx = r - tw;
+            Paint bg = dotPaint;
+            bg.setColor(Ui.SURFACE_2);
+            canvas.drawRoundRect(bx - dp(5), t - dp(14), bx + tw + dp(5), t - dp(1), dp(4), dp(4), bg);
+            textPaint.setColor(Ui.TEXT);
+            textPaint.setTextAlign(Paint.Align.LEFT);
+            canvas.drawText(ts, bx, t - dp(4), textPaint);
         }
     }
 
-    /** 自动量程：留出边距，并对近乎恒定的曲线保证最小可视跨度，避免刻度数值重复。 */
-    private static double[] autoRange(double min, double max, double padRatio) {
-        double span = max - min;
-        double mid = (max + min) / 2.0;
-        double minSpan = Math.max(Math.abs(mid) * 0.04, 0.5);
-        if (span < minSpan) {
-            return new double[]{mid - minSpan / 2.0, mid + minSpan / 2.0};
+    private int latestValidIndex(Series s) {
+        int end = Math.min(s.v.length, times.length) - 1;
+        for (int i = end; i >= 0; i--) {
+            if (!Float.isNaN(s.v[i])) return i;
         }
-        double pad = span * padRatio;
-        return new double[]{min - pad, max + pad};
+        return -1;
+    }
+
+    private float valueAt(Series s, int idx) {
+        if (idx < 0 || idx >= s.v.length) return Float.NaN;
+        return s.v[idx];
+    }
+
+    private static double[] fixedRange(double min, double max) {
+        return new double[]{min, max, (max - min) / TICKS};
+    }
+
+    /**
+     * 自动量程：包含数据、取整为“好看”的刻度，并保证正好 TICKS 个等分区间，
+     * 左右轴因此共用同一组横向网格线。返回 {lo, hi, step}。
+     */
+    private static double[] niceRange(double min, double max, int ticks) {
+        if (Double.isNaN(min) || Double.isNaN(max)) return new double[]{0, 1, 1.0 / ticks};
+        double span = max - min;
+        if (span < 1e-9) {
+            double mid = (max + min) / 2.0;
+            double minSpan = Math.max(Math.abs(mid) * 0.10, 0.5);
+            min = mid - minSpan / 2.0;
+            max = mid + minSpan / 2.0;
+            span = max - min;
+        }
+        double pad = span * 0.08;
+        min -= pad;
+        max += pad;
+        // 最小可视跨度：避免电流/功率几乎不变时纵轴过度放大、满屏都是噪声
+        double mid = (min + max) / 2.0;
+        double minSpan = Math.max(Math.abs(mid) * 0.05, 1.0);
+        if (max - min < minSpan) {
+            min = mid - minSpan / 2.0;
+            max = mid + minSpan / 2.0;
+        }
+        double step = niceStep((max - min) / ticks);
+        double lo = Math.floor(min / step) * step;
+        double hi = lo + step * ticks;
+        if (hi < max - 1e-9) {
+            lo += step;
+            hi += step;
+        }
+        return new double[]{lo, hi, step};
+    }
+
+    private static double niceStep(double raw) {
+        if (raw <= 0 || Double.isNaN(raw) || Double.isInfinite(raw)) return 1;
+        double exp = Math.floor(Math.log10(raw));
+        double f = raw / Math.pow(10, exp);
+        double nf;
+        if (f <= 1.0) nf = 1.0;
+        else if (f <= 2.0) nf = 2.0;
+        else if (f <= 2.5) nf = 2.5;
+        else if (f <= 5.0) nf = 5.0;
+        else nf = 10.0;
+        return nf * Math.pow(10, exp);
+    }
+
+    private static String fmtTick(double v, double step) {
+        if (Math.abs(v) < step * 1e-6) v = 0;
+        double a = Math.abs(step);
+        int dec;
+        if (a >= 1) dec = 0;
+        else if (a >= 0.1) dec = 1;
+        else if (a >= 0.01) dec = 2;
+        else dec = 3;
+        // 2.5 步长需要多一位小数
+        if (dec == 0 && Math.abs(a - Math.round(a)) > 1e-6) dec = 1;
+        String s = String.format(Locale.US, "%." + dec + "f", v);
+        if (dec > 0 && s.indexOf('.') >= 0) {
+            s = s.replaceAll("0+$", "");
+            if (s.endsWith(".")) s = s.substring(0, s.length() - 1);
+        }
+        if ("-0".equals(s)) s = "0";
+        return s;
     }
 
     private static boolean hasValid(float[] v) {
         for (float x : v) if (!Float.isNaN(x)) return true;
         return false;
-    }
-
-    private static String tick(double v, double range) {
-        if (range >= 20) return String.format(Locale.US, "%.0f", v);
-        if (Math.abs(v) >= 100) return range >= 2 ? String.format(Locale.US, "%.1f", v) : String.format(Locale.US, "%.2f", v);
-        if (range >= 2) return String.format(Locale.US, "%.1f", v);
-        return String.format(Locale.US, "%.2f", v);
     }
 
     private static String fmtTime(long ms) {

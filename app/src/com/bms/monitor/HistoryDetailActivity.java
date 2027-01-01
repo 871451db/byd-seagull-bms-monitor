@@ -90,28 +90,31 @@ public class HistoryDetailActivity extends Activity {
                 {"SOC 变化", Float.isNaN(s.startSoc) || Float.isNaN(s.endSoc) ? "—"
                         : String.format(Locale.US, "%.1f%% → %.1f%%", s.startSoc, s.endSoc)},
                 {"充入电量", String.format(Locale.US, "%.2f kWh", s.energyKwh)},
+                {"每分钟充入电量", String.format(Locale.US, "%.2f kWh", s.kwhPerMin())},
+                {"每分钟充入续航", String.format(Locale.US, "%.1f km", s.kmPerMin())},
+                {"续航增加", Float.isNaN(s.rangeDelta()) ? "—" : String.format(Locale.US, "+%.0f km", s.rangeDelta())},
                 {"平均功率", String.format(Locale.US, "%.2f kW", s.avgPowerKw())},
                 {"峰值功率", String.format(Locale.US, "%.2f kW", s.maxPwr)},
                 {"最高温度", Float.isNaN(s.startTmax) || Float.isNaN(s.endTmax) ? "—"
                         : String.format(Locale.US, "%.0f → %.0f ℃", s.startTmax, s.endTmax)},
         };
         LinearLayout sumCard = Ui.card(this, 20, 14, 12);
-        if (landscape) {
+        int gcols = landscape ? 3 : 2;
+        int rowCount = (metrics.length + gcols - 1) / gcols;
+        for (int r = 0; r < rowCount; r++) {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
-            for (String[] m : metrics) row.addView(metricCell(m[1], m[0]), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            sumCard.addView(row);
-        } else {
-            for (int r = 0; r < 2; r++) {
-                LinearLayout row = new LinearLayout(this);
-                row.setOrientation(LinearLayout.HORIZONTAL);
-                if (r > 0) row.setPadding(0, Ui.dp(this, 10), 0, 0);
-                for (int c = 0; c < 3; c++) {
-                    String[] m = metrics[r * 3 + c];
-                    row.addView(metricCell(m[1], m[0]), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+            if (r > 0) row.setPadding(0, Ui.dp(this, 10), 0, 0);
+            for (int c = 0; c < gcols; c++) {
+                int idx = r * gcols + c;
+                if (idx >= metrics.length) {
+                    row.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1f));
+                    continue;
                 }
-                sumCard.addView(row);
+                String[] m = metrics[idx];
+                row.addView(metricCell(m[1], m[0]), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             }
+            sumCard.addView(row);
         }
         root.addView(sumCard);
 
@@ -132,7 +135,7 @@ public class HistoryDetailActivity extends Activity {
             pwr[i] = p.pwr;
             tmax[i] = p.tmax;
             tmin[i] = p.tmin;
-            curr[i] = p.curr;
+            curr[i] = Math.abs(p.curr);
         }
 
         if (landscape) {
@@ -143,24 +146,22 @@ public class HistoryDetailActivity extends Activity {
 
             LinearLayout c1 = new LinearLayout(this);
             c1.setOrientation(LinearLayout.VERTICAL);
-            c1.addView(sectionTitle("电量 SOC（%）· 充电功率（kW）", false));
             LineChartView chart1 = makeChart();
             chart1.setAxisRange(0, 0, 100);
             chart1.setData(ts,
-                    new LineChartView.Series("SOC %", C_SOC, 0, soc),
-                    new LineChartView.Series("功率 kW", C_PWR, 1, pwr));
+                    new LineChartView.Series("SOC", C_SOC, 0, soc, "%.1f%%"),
+                    new LineChartView.Series("功率", C_PWR, 1, pwr, "%.1f kW"));
             c1.addView(chart1, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
             cols.addView(c1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
             LinearLayout c2 = new LinearLayout(this);
             c2.setOrientation(LinearLayout.VERTICAL);
             c2.setPadding(Ui.dp(this, 12), 0, 0, 0);
-            c2.addView(sectionTitle("电池温度（℃）· 电流（A）", false));
             LineChartView chart2 = makeChart();
             chart2.setData(ts,
-                    new LineChartView.Series("最高温 ℃", C_TMAX, 0, tmax),
-                    new LineChartView.Series("最低温 ℃", C_TMIN, 0, tmin),
-                    new LineChartView.Series("电流 A", C_CURR, 1, curr));
+                    new LineChartView.Series("最高温", C_TMAX, 0, tmax, "%.0f℃"),
+                    new LineChartView.Series("最低温", C_TMIN, 0, tmin, "%.0f℃"),
+                    new LineChartView.Series("电流", C_CURR, 1, curr, "%.0f A"));
             c2.addView(chart2, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
             cols.addView(c2, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
 
@@ -172,21 +173,21 @@ public class HistoryDetailActivity extends Activity {
             LinearLayout content = new LinearLayout(this);
             content.setOrientation(LinearLayout.VERTICAL);
 
-            content.addView(sectionTitle("电量 SOC（%）· 充电功率（kW）", true));
+            content.addView(sectionTitle("电量 SOC（%）· 充电功率（kW）· 可触摸查看", true));
             LineChartView chart1 = makeChart();
             chart1.setAxisRange(0, 0, 100);
             chart1.setData(ts,
-                    new LineChartView.Series("SOC %", C_SOC, 0, soc),
-                    new LineChartView.Series("功率 kW", C_PWR, 1, pwr));
-            content.addView(chart1, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 230)));
+                    new LineChartView.Series("SOC", C_SOC, 0, soc, "%.1f%%"),
+                    new LineChartView.Series("功率", C_PWR, 1, pwr, "%.1f kW"));
+            content.addView(chart1, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 240)));
 
             content.addView(sectionTitle("电池温度（℃）· 电流（A）", true));
             LineChartView chart2 = makeChart();
             chart2.setData(ts,
-                    new LineChartView.Series("最高温 ℃", C_TMAX, 0, tmax),
-                    new LineChartView.Series("最低温 ℃", C_TMIN, 0, tmin),
-                    new LineChartView.Series("电流 A", C_CURR, 1, curr));
-            content.addView(chart2, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 230)));
+                    new LineChartView.Series("最高温", C_TMAX, 0, tmax, "%.0f℃"),
+                    new LineChartView.Series("最低温", C_TMIN, 0, tmin, "%.0f℃"),
+                    new LineChartView.Series("电流", C_CURR, 1, curr, "%.0f A"));
+            content.addView(chart2, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 250)));
 
             sv.addView(content, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             root.addView(sv, slp);
