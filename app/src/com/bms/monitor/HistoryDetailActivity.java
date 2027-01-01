@@ -1,6 +1,8 @@
 package com.bms.monitor;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.os.Bundle;
@@ -10,6 +12,7 @@ import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -44,11 +47,12 @@ public class HistoryDetailActivity extends Activity {
             finish();
             return;
         }
-        ArrayList<ChargeStore.Pt> pts = ChargeStore.readPoints(new File(path));
-        setContentView(buildUi(s, pts));
+        final File file = new File(path);
+        ArrayList<ChargeStore.Pt> pts = ChargeStore.readPoints(file);
+        setContentView(buildUi(s, pts, file));
     }
 
-    private View buildUi(ChargeStore.Session s, ArrayList<ChargeStore.Pt> pts) {
+    private View buildUi(final ChargeStore.Session s, ArrayList<ChargeStore.Pt> pts, final File file) {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Ui.BG);
@@ -75,6 +79,19 @@ public class HistoryDetailActivity extends Activity {
         TextView tag = Ui.text(this, s.auto ? "自动记录" : "手动记录", 12, Ui.PRIMARY, true);
         tag.setGravity(Gravity.END);
         header.addView(tag, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView delete = Ui.button(this, "删除", false, 12);
+        delete.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13);
+        delete.setTextColor(Ui.ERROR);
+        delete.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                confirmDelete(file);
+            }
+        });
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Ui.dp(this, 64), Ui.dp(this, 34));
+        dlp.leftMargin = Ui.dp(this, 10);
+        header.addView(delete, dlp);
         root.addView(header);
 
         // 时间范围
@@ -149,21 +166,21 @@ public class HistoryDetailActivity extends Activity {
             LineChartView chart1 = makeChart();
             chart1.setAxisRange(0, 0, 100);
             chart1.setData(ts,
-                    new LineChartView.Series("SOC", C_SOC, 0, soc, "%.1f%%"),
-                    new LineChartView.Series("功率", C_PWR, 1, pwr, "%.1f kW"));
+                    new LineChartView.Series("SOC", C_SOC, 0, soc, "%.1f%%", 31),
+                    new LineChartView.Series("功率", C_PWR, 1, pwr, "%.1f kW", 9),
+                    new LineChartView.Series("最高温", C_TMAX, 0, tmax, "%.0f℃", 25),
+                    new LineChartView.Series("最低温", C_TMIN, 0, tmin, "%.0f℃", 25));
             c1.addView(chart1, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-            cols.addView(c1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+            cols.addView(c1, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1.15f));
 
             LinearLayout c2 = new LinearLayout(this);
             c2.setOrientation(LinearLayout.VERTICAL);
             c2.setPadding(Ui.dp(this, 12), 0, 0, 0);
             LineChartView chart2 = makeChart();
             chart2.setData(ts,
-                    new LineChartView.Series("最高温", C_TMAX, 0, tmax, "%.0f℃"),
-                    new LineChartView.Series("最低温", C_TMIN, 0, tmin, "%.0f℃"),
-                    new LineChartView.Series("电流", C_CURR, 1, curr, "%.0f A"));
+                    new LineChartView.Series("电流", C_CURR, 0, curr, "%.0f A", 9));
             c2.addView(chart2, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-            cols.addView(c2, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
+            cols.addView(c2, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.85f));
 
             root.addView(cols, clp);
         } else {
@@ -173,26 +190,41 @@ public class HistoryDetailActivity extends Activity {
             LinearLayout content = new LinearLayout(this);
             content.setOrientation(LinearLayout.VERTICAL);
 
-            content.addView(sectionTitle("电量 SOC（%）· 充电功率（kW）· 可触摸查看", true));
+            content.addView(sectionTitle("电量 SOC（%）· 充电功率（kW）· 电池温度（℃）· 可触摸查看", true));
             LineChartView chart1 = makeChart();
             chart1.setAxisRange(0, 0, 100);
             chart1.setData(ts,
-                    new LineChartView.Series("SOC", C_SOC, 0, soc, "%.1f%%"),
-                    new LineChartView.Series("功率", C_PWR, 1, pwr, "%.1f kW"));
-            content.addView(chart1, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 240)));
+                    new LineChartView.Series("SOC", C_SOC, 0, soc, "%.1f%%", 31),
+                    new LineChartView.Series("功率", C_PWR, 1, pwr, "%.1f kW", 9),
+                    new LineChartView.Series("最高温", C_TMAX, 0, tmax, "%.0f℃", 25),
+                    new LineChartView.Series("最低温", C_TMIN, 0, tmin, "%.0f℃", 25));
+            content.addView(chart1, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 280)));
 
-            content.addView(sectionTitle("电池温度（℃）· 电流（A）", true));
+            content.addView(sectionTitle("充电电流（A）", true));
             LineChartView chart2 = makeChart();
             chart2.setData(ts,
-                    new LineChartView.Series("最高温", C_TMAX, 0, tmax, "%.0f℃"),
-                    new LineChartView.Series("最低温", C_TMIN, 0, tmin, "%.0f℃"),
-                    new LineChartView.Series("电流", C_CURR, 1, curr, "%.0f A"));
-            content.addView(chart2, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 250)));
+                    new LineChartView.Series("电流", C_CURR, 0, curr, "%.0f A", 9));
+            content.addView(chart2, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 170)));
 
             sv.addView(content, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             root.addView(sv, slp);
         }
         return root;
+    }
+
+    private void confirmDelete(final File file) {
+        new AlertDialog.Builder(this)
+                .setTitle("删除这条充电记录？")
+                .setMessage("删除后无法恢复。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("删除", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        BmsData.get(HistoryDetailActivity.this).charge.deleteHistory(file);
+                        Toast.makeText(HistoryDetailActivity.this, "已删除该充电记录", Toast.LENGTH_SHORT).show();
+                        finish();
+                    }
+                }).show();
     }
 
     private View metricCell(String value, String label) {

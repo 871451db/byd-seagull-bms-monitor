@@ -11,13 +11,14 @@ import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.Locale;
 
-/** 历史充电记录列表：点按查看曲线详情，长按删除。 */
+/** 历史充电记录列表：点按查看曲线详情，点按删除按钮或长按删除。 */
 public class HistoryActivity extends Activity {
 
     private BmsData data;
@@ -68,7 +69,7 @@ public class HistoryActivity extends Activity {
         header.addView(countView, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(header);
 
-        TextView filterNote = Ui.text(this, "自动屏蔽 SOC 增长不足 5% 的碎片充电记录", 11, Ui.TEXT3, false);
+        TextView filterNote = Ui.text(this, "点按查看详情 · 点按「删除」或长按可删除记录 · 自动屏蔽 SOC 增长不足 5% 的碎片记录", 11, Ui.TEXT3, false);
         filterNote.setPadding(Ui.dp(this, 2), Ui.dp(this, 3), 0, 0);
         root.addView(filterNote);
 
@@ -126,6 +127,19 @@ public class HistoryActivity extends Activity {
 
         TextView tag = Ui.text(this, s.auto ? "自动记录" : "手动记录", 12, Ui.PRIMARY, true);
         row1.addView(tag);
+
+        TextView del = Ui.button(this, "删除", false, 10);
+        del.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12);
+        del.setTextColor(Ui.ERROR);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Ui.dp(this, 56), Ui.dp(this, 30));
+        dlp.leftMargin = Ui.dp(this, 10);
+        del.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                confirmDelete(s);
+            }
+        });
+        row1.addView(del, dlp);
         card.addView(row1);
 
         StringBuilder l2 = new StringBuilder();
@@ -174,21 +188,26 @@ public class HistoryActivity extends Activity {
         card.setOnLongClickListener(new View.OnLongClickListener() {
             @Override
             public boolean onLongClick(View v) {
-                new AlertDialog.Builder(HistoryActivity.this)
-                        .setTitle("删除这条充电记录？")
-                        .setMessage("删除后无法恢复。")
-                        .setNegativeButton("取消", null)
-                        .setPositiveButton("删除", new DialogInterface.OnClickListener() {
-                            @Override
-                            public void onClick(DialogInterface dialog, int which) {
-                                data.charge.deleteHistory(s.file);
-                                renderList();
-                            }
-                        }).show();
+                confirmDelete(s);
                 return true;
             }
         });
         return card;
+    }
+
+    private void confirmDelete(final ChargeStore.Session s) {
+        new AlertDialog.Builder(HistoryActivity.this)
+                .setTitle("删除这条充电记录？")
+                .setMessage("删除后无法恢复。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("删除", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        data.charge.deleteHistory(s.file);
+                        renderList();
+                        Toast.makeText(HistoryActivity.this, "已删除该充电记录", Toast.LENGTH_SHORT).show();
+                    }
+                }).show();
     }
 
     static String fmtDur(int sec) {

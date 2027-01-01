@@ -19,7 +19,7 @@ import java.util.Locale;
 /**
  * 充电助手 v1.9：
  * - 顶部「充电功率」主卡片（大字号）+ 每分钟充入电量/续航两枚速率指标；
- * - 下方趋势图（SOC·功率 / 温度·电流），支持触摸查看任意时刻数值；
+ * - 趋势图：上图 SOC·电池温度·充电功率，下图 充电电流；曲线平滑过滤，支持触摸查看任意时刻数值；
  * - 当前状态与本次统计；支持横竖屏自适应与历史充电记录。
  */
 public class ChargeActivity extends Activity {
@@ -112,10 +112,10 @@ public class ChargeActivity extends Activity {
             LinearLayout right = new LinearLayout(this);
             right.setOrientation(LinearLayout.VERTICAL);
             chart1 = makeChart();
-            right.addView(chart1, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+            right.addView(chart1, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1.5f));
 
             chart2 = makeChart();
-            LinearLayout.LayoutParams c2lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            LinearLayout.LayoutParams c2lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 0.5f);
             c2lp.topMargin = Ui.dp(this, 10);
             right.addView(chart2, c2lp);
 
@@ -132,10 +132,10 @@ public class ChargeActivity extends Activity {
 
             content.addView(sectionTitle("趋势图（可触摸查看数值）", true));
             chart1 = makeChart();
-            content.addView(chart1, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 240)));
+            content.addView(chart1, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 280)));
 
             chart2 = makeChart();
-            LinearLayout.LayoutParams c2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 250));
+            LinearLayout.LayoutParams c2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 180));
             c2.topMargin = Ui.dp(this, 10);
             content.addView(chart2, c2);
 
@@ -482,14 +482,16 @@ public class ChargeActivity extends Activity {
             tmin[i] = p.tmin;
             curr[i] = Math.abs(p.curr);
         }
-        // SOC 纵轴固定 0–100
+        // 上图：SOC + 电池温度共用左轴（0–100，单位为 % 与 ℃），充电功率走右轴（kW）
+        // SOC 与温度为整数台阶状数据，使用较大的平滑窗口（约 30~60 秒）把台阶滤成平滑曲线
         chart1.setAxisRange(0, 0, 100);
         chart1.setData(ts,
-                new LineChartView.Series("SOC", C_SOC, 0, soc, "%.1f%%"),
-                new LineChartView.Series("功率", C_PWR, 1, pwr, "%.1f kW"));
+                new LineChartView.Series("SOC", C_SOC, 0, soc, "%.1f%%", 31),
+                new LineChartView.Series("功率", C_PWR, 1, pwr, "%.1f kW", 9),
+                new LineChartView.Series("最高温", C_TMAX, 0, tmax, "%.0f℃", 25),
+                new LineChartView.Series("最低温", C_TMIN, 0, tmin, "%.0f℃", 25));
+        // 下图：充电电流（A）
         chart2.setData(ts,
-                new LineChartView.Series("最高温", C_TMAX, 0, tmax, "%.0f℃"),
-                new LineChartView.Series("最低温", C_TMIN, 0, tmin, "%.0f℃"),
-                new LineChartView.Series("电流", C_CURR, 1, curr, "%.0f A"));
+                new LineChartView.Series("电流", C_CURR, 0, curr, "%.0f A", 9));
     }
 }

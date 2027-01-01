@@ -17,6 +17,7 @@ import java.util.Locale;
 /**
  * 扁平风格趋势图：
  * - 多曲线、左右双 Y 轴，自动取整刻度（1/2/2.5/5×10^n）；
+ * - 曲线先做居中滑动平均（可按曲线指定窗口）再单调三次插值，平滑且不过冲；
  * - 顶部图例直接显示每条曲线当前（或选中点）的数值，避免曲线末端标注重叠；
  * - 触摸/拖动可查看任意时刻的数值，松手恢复显示最新值；
  * - 支持固定坐标轴范围（如 SOC 固定 0–100）。
@@ -29,17 +30,24 @@ public final class LineChartView extends View {
         public final int axis; // 0 左轴，1 右轴
         public final float[] v;
         public final String fmt;
+        /** 平滑窗口（采样点数）；0 = 按点数自动选择。对 SOC / 温度等台阶状量化数据可设大一些。 */
+        public final int smooth;
 
         public Series(String name, int color, int axis, float[] v, String fmt) {
+            this(name, color, axis, v, fmt, 0);
+        }
+
+        public Series(String name, int color, int axis, float[] v, String fmt, int smooth) {
             this.name = name;
             this.color = color;
             this.axis = axis;
             this.v = v;
             this.fmt = fmt;
+            this.smooth = smooth;
         }
 
         public Series(String name, int color, int axis, float[] v) {
-            this(name, color, axis, v, "%.1f");
+            this(name, color, axis, v, "%.1f", 0);
         }
     }
 
@@ -294,7 +302,7 @@ public final class LineChartView extends View {
             canvas.drawText(fmtTime(times[n - 1]), r, H - dp(5), smallPaint);
         }
 
-        // 6) 曲线
+        // 6) 曲线：居中滑动平均滤掉台阶/毛刺，再用单调三次插值平滑连接
         linePaint.setStrokeWidth(dp(2.1f));
         for (Series s : ss) {
             double mn = s.axis == 0 ? lmin : rmin;
@@ -304,23 +312,9 @@ public final class LineChartView extends View {
             int len = Math.min(s.v.length, n);
             if (len == 0) continue;
             linePaint.setColor(s.color);
+            float[] sm = smoothSeries(s.v, len, s.smooth);
             Path path = new Path();
-            boolean started = false;
-            for (int i = 0; i < len; i++) {
-                float val = s.v[i];
-                if (Float.isNaN(val)) {
-                    started = false;
-                    continue;
-                }
-                float x = n == 1 ? (l + r) / 2f : l + (r - l) * i / (n - 1);
-                float y = (float) (b - (b - t) * (val - mn) / span);
-                if (!started) {
-                    path.moveTo(x, y);
-                    started = true;
-                } else {
-                    path.lineTo(x, y);
-                }
-            }
+            buildCurve(path, sm, len, l, r, t, b, mn, span, n);
             canvas.drawPath(path, linePaint);
 
             // 最新点（未选中时）或选中点
@@ -354,6 +348,117 @@ public final class LineChartView extends View {
             textPaint.setColor(Ui.TEXT);
             textPaint.setTextAlign(Paint.Align.LEFT);
             canvas.drawText(ts, bx, t - dp(4), textPaint);
+        }
+    }
+
+    /** 居中滑动平均（自动跳过 NaN）；win>0 使用指定窗口，否则按点数自动选择。 */
+    private static float[] smoothSeries(float[] v, int len, int win) {
+        int w = win > 1 ? win : autoWindow(len);
+        float[] out = new float[len];
+        if (w <= 1) {
+            System.arraycopy(v, 0, out, 0, len);
+            return out;
+        }
+        int half = w / 2;
+        for (int i = 0; i < len; i++) {
+            float c = v[i];
+            if (Float.isNaN(c)) {
+                out[i] = Float.NaN;
+                continue;
+            }
+            float sum = 0;
+            int cnt = 0;
+            int a = Math.max(0, i - half);
+            int b = Math.min(len - 1, i + half);
+            for (int j = a; j <= b; j++) {
+                float x = v[j];
+                if (!Float.isNaN(x)) {
+                    sum += x;
+                    cnt++;
+                }
+            }
+            out[i] = cnt > 0 ? sum / cnt : c;
+        }
+        return out;
+    }
+
+    private static int autoWindow(int len) {
+        if (len >= 240) return 9;
+        if (len >= 80) return 7;
+        if (len >= 24) return 5;
+        if (len >= 8) return 3;
+        return 1;
+    }
+
+    private static float py(float val, float t, float b, double mn, double span) {
+        return (float) (b - (b - t) * (val - mn) / span);
+    }
+
+    /**
+     * 把一串等间隔采样点画成平滑曲线：单调三次 Hermite（Fritsch–Carlson）插值，
+     * 始终保持单调不过冲，既不是生硬的折线也不会在峰谷处鼓包。
+     */
+    private void buildCurve(Path path, float[] ys, int len, float l, float r, float t, float b,
+                            double mn, double span, int n) {
+        float hpx = n <= 1 ? 0f : (r - l) / (n - 1);
+        int i = 0;
+        while (i < len) {
+            if (Float.isNaN(ys[i])) {
+                i++;
+                continue;
+            }
+            int s = i;
+            while (i < len && !Float.isNaN(ys[i])) i++;
+            int m = i - s;
+            float[] px = new float[m];
+            float[] pyv = new float[m];
+            for (int k = 0; k < m; k++) {
+                int idx = s + k;
+                px[k] = n <= 1 ? (l + r) / 2f : l + hpx * idx;
+                pyv[k] = py(ys[idx], t, b, mn, span);
+            }
+            path.moveTo(px[0], pyv[0]);
+            if (m == 1) continue;
+            if (m == 2) {
+                path.lineTo(px[1], pyv[1]);
+                continue;
+            }
+            // 各段斜率
+            float[] d = new float[m - 1];
+            for (int k = 0; k < m - 1; k++) {
+                d[k] = (pyv[k + 1] - pyv[k]) / Math.max(1e-3f, px[k + 1] - px[k]);
+            }
+            float[] tg = new float[m];
+            tg[0] = d[0];
+            tg[m - 1] = d[m - 2];
+            for (int k = 1; k < m - 1; k++) {
+                tg[k] = (d[k - 1] * d[k] <= 0) ? 0f : (d[k - 1] + d[k]) / 2f;
+            }
+            // Fritsch–Carlson 单调性限制
+            for (int k = 0; k < m - 1; k++) {
+                float dk = d[k];
+                if (Math.abs(dk) < 1e-6f) {
+                    tg[k] = 0f;
+                    tg[k + 1] = 0f;
+                    continue;
+                }
+                float a = tg[k] / dk;
+                float bb = tg[k + 1] / dk;
+                float sq = a * a + bb * bb;
+                if (sq > 9f) {
+                    float tau = 3f / (float) Math.sqrt(sq);
+                    tg[k] = tau * a * dk;
+                    tg[k + 1] = tau * bb * dk;
+                }
+            }
+            for (int k = 0; k < m - 1; k++) {
+                float h = px[k + 1] - px[k];
+                float c1x = px[k] + h / 3f;
+                float c1y = pyv[k] + tg[k] * h / 3f;
+                float c2x = px[k + 1] - h / 3f;
+                float c2y = pyv[k + 1] - tg[k + 1] * h / 3f;
+                path.cubicTo(c1x, c1y, c2x, c2y, px[k + 1], pyv[k + 1]);
+            }
         }
     }
 
@@ -423,14 +528,13 @@ public final class LineChartView extends View {
 
     private static String fmtTick(double v, double step) {
         if (Math.abs(v) < step * 1e-6) v = 0;
+        // 根据步长的最小有效小数位决定刻度标签精度（如 0.25 → 两位小数）
         double a = Math.abs(step);
-        int dec;
-        if (a >= 1) dec = 0;
-        else if (a >= 0.1) dec = 1;
-        else if (a >= 0.01) dec = 2;
-        else dec = 3;
-        // 2.5 步长需要多一位小数
-        if (dec == 0 && Math.abs(a - Math.round(a)) > 1e-6) dec = 1;
+        int dec = 0;
+        while (dec < 4 && Math.abs(a - Math.round(a)) > 1e-6) {
+            a *= 10;
+            dec++;
+        }
         String s = String.format(Locale.US, "%." + dec + "f", v);
         if (dec > 0 && s.indexOf('.') >= 0) {
             s = s.replaceAll("0+$", "");
