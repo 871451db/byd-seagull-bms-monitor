@@ -105,64 +105,11 @@ public final class BmsData {
         java.util.Arrays.fill(derivedTxt, "—");
         charge = new ChargeStore(appCtx);
         charge.load();
-        initAc();
     }
 
-    // ===== 空调面板状态（系统服务 airconditioning -> android.app.AirConditioningManager）=====
-    public static final String[] AC_KEYS = new String[]{
-            "A/C 电源", "压缩机按键", "风量", "设定温度", "自动模式", "最大制冷",
-            "内循环", "前风挡除霜", "后风挡除霜", "出风模式", "预热信号", "温度区状态"};
-    public final String[] acTxt = new String[AC_KEYS.length];
-    public boolean acReady = false;
-    private Object acMgr;
-    private Object[] acMethods;
-    private static final String[] AC_METHODS = new String[]{
-            "getAcPowerButtonState", "getAcCompressorButtonState", "getWindLevel", "getMainTemperatureValue",
-            "getAutomaticModeButtonState", "getMaxCoolingButtonState", "getInternalCycleModeButtonState",
-            "getFrontDefrostButtonState", "getRearDefrostButtonState", "getWindModeButtonState",
-            "getPreHeatSignalState", "getTemperatureAreaState"};
-
-    private void initAc() {
-        java.util.Arrays.fill(acTxt, "—");
-        try {
-            acMgr = appCtx.getSystemService("airconditioning");
-            if (acMgr == null) return;
-            Class<?> c = acMgr.getClass();
-            Object[] ms = new Object[AC_METHODS.length];
-            for (int i = 0; i < AC_METHODS.length; i++) {
-                java.lang.reflect.Method m = c.getMethod(AC_METHODS[i]);
-                m.setAccessible(true);
-                ms[i] = m;
-            }
-            acMethods = ms;
-            acReady = true;
-        } catch (Throwable t) {
-            Log.w(TAG, "AC init fail: " + t);
-            acReady = false;
-        }
-    }
-
-    private void readAc() {
-        if (!acReady) return;
-        for (int i = 0; i < acMethods.length; i++) {
-            try {
-                Object r = ((java.lang.reflect.Method) acMethods[i]).invoke(acMgr);
-                if (r == null) {
-                    acTxt[i] = "—";
-                } else if (i == 3) {
-                    String t = String.valueOf(r);
-                    acTxt[i] = t.matches("-?\\d+(\\.\\d+)?") ? t + " ℃" : t;
-                } else {
-                    int v = ((Number) r).intValue();
-                    if (i == 2) acTxt[i] = v <= 0 ? "关" : (v + " 档");
-                    else if (i == 10 || i == 11) acTxt[i] = String.valueOf(v);
-                    else acTxt[i] = v == 0 ? "关" : (v == 1 ? "开" : (v == 2 ? "不可用" : String.valueOf(v)));
-                }
-            } catch (Throwable t) {
-                acTxt[i] = "—";
-            }
-        }
-    }
+    // 说明：车机空调状态由系统服务 electric_airconditioning 提供，该服务仅系统应用可访问
+    // （SELinux 对 untrusted_app 拒绝 find，AirConditioningManager 内部服务引用为 null，
+    // 所有 getter 只会返回内存默认值 0 / 17℃）。第三方 App 无法读取真实空调状态，故不展示。
 
     public synchronized void refresh() {
         if (!reader.ready()) reader.init();
@@ -238,7 +185,6 @@ public final class BmsData {
         String now = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
         statusText = "更新于 " + now + (lastErr.isEmpty() ? "" : " · " + lastErr);
 
-        readAc();
         charge.onSample(this);
         tick++;
         if (tick <= 2 || tick % 5 == 0) {

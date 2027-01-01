@@ -17,7 +17,7 @@ import android.widget.TextView;
 
 import java.util.ArrayList;
 
-/** 更多信息页：三电明细 + 空调面板状态。 */
+/** 更多信息页：三电明细。 */
 public class MoreActivity extends Activity {
 
     private static final int C_BG = Color.rgb(14, 17, 22);
@@ -122,15 +122,12 @@ public class MoreActivity extends Activity {
 
         content.addView(buildSection(fieldOrder, derivedOrder));
 
-        TextView acHeader = new TextView(this);
-        acHeader.setText("空调状态（车机面板）");
-        acHeader.setTextColor(C_ACCENT);
-        acHeader.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        acHeader.setTypeface(Typeface.DEFAULT_BOLD);
-        acHeader.setPadding(0, dp(12), 0, dp(4));
-        content.addView(acHeader);
-
-        content.addView(buildAcSection());
+        TextView acNote = new TextView(this);
+        acNote.setText("空调状态需系统签名权限（electric_airconditioning 服务仅系统应用可访问），第三方应用无法读取，故本页不显示该项。");
+        acNote.setTextColor(C_LABEL);
+        acNote.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        acNote.setPadding(0, dp(12), 0, 0);
+        content.addView(acNote);
 
         sv.addView(content, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(sv, slp);
@@ -167,29 +164,6 @@ public class MoreActivity extends Activity {
                 right.addView(r);
             }
             idx++;
-        }
-        return cols;
-    }
-
-    private View buildAcSection() {
-        LinearLayout cols = new LinearLayout(this);
-        cols.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout left = new LinearLayout(this);
-        left.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout right = new LinearLayout(this);
-        right.setOrientation(LinearLayout.VERTICAL);
-        cols.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        cols.addView(right, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-
-        int n = BmsData.AC_KEYS.length;
-        int half = (n + 1) / 2;
-        for (int i = 0; i < n; i++) {
-            View r = makeRow(BmsData.AC_KEYS[i], -1, -1, i);
-            if (i < half) left.addView(r);
-            else {
-                r.setPadding(dp(20), 0, 0, 0);
-                right.addView(r);
-            }
         }
         return cols;
     }
@@ -245,7 +219,6 @@ public class MoreActivity extends Activity {
         for (Row r : rows) {
             if (r.fieldIdx >= 0) r.value.setText(data.txt[r.fieldIdx]);
             else if (r.derivedIdx >= 0) r.value.setText(data.derivedTxt[r.derivedIdx]);
-            else r.value.setText(data.acTxt[r.acIdx]);
         }
     }
 }

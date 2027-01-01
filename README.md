@@ -23,7 +23,7 @@
 - 底部两个入口：**更多信息 ›**、**充电助手 ⚡**。
 
 ### 2. 更多信息页
-双列列出其余读数：SOC、续航、SoH、单体最高/最低电压、压差、平均单体电压、电芯串联数、温度探针数、绝缘电阻、前电机/逆变器温度与电流、后电机占位提示、12V 电压、总里程、挡位、充电枪状态、BMS 状态、电池/充电类型，以及 **空调状态（车机面板）** 12 项。
+双列列出其余读数：SOC、续航、SoH、单体最高/最低电压、压差、平均单体电压、电芯串联数、温度探针数、绝缘电阻、前电机/逆变器温度与电流、后电机占位提示、12V 电压、总里程、挡位、充电枪状态、BMS 状态、电池/充电类型。空调状态因系统权限限制无法读取，页面底部有说明。
 
 ### 3. 充电助手
 - 当前状态：充电枪状态、BMS 状态、电池/充电类型、SOC、电池温度、总电压、电流、充电功率（`|U×I|`）、**直冷状态（电池温控）**、**温控在线信号**；
@@ -60,7 +60,7 @@ BYD SDK (android.hardware.bydauto.*) ──► 只读字段 (dev, fid) ──►
    本固件实测服务端不做二次签名校验，因此**普通自签名 APK 即可读取**，不需要 BYD 测试证书、root 或 ADB 常驻；
 3. **fid 换算**：本固件常量表里的 fid 需要 **−2048** 才是 `autoservice`/SDK 实际接受的编号；
    特例：时速 `SPEED_AUTO_SPEED = 303038472` 直接使用原始常量（`tx7, dev 1013`）；
-4. **空调面板状态**：来自系统服务 `airconditioning`（`android.app.AirConditioningManager`），应用内 `getSystemService("airconditioning")` + 反射读取；
+4. **空调状态（不可读）**：车机空调状态由系统服务 `electric_airconditioning` 提供，SELinux 拒绝普通应用（`avc denied find ... untrusted_app`），`AirConditioningManager` 内部服务引用为 null，getter 只返回内存默认值 0 / 17℃，因此不展示；
 5. **直冷/充电温控**：`CHARGING_CHARGE_TEMPERATURE_CTL_STATE = 1132462112`、`CHARGING_CHARGE_TEMPERATURE_CTL_ONLINE = 1132462114`（`tx5`）；
 6. **充电积分**：功率 `P = |总压 × 总电流|`，按 2 秒间隔梯形/矩形积分估算充入电量 kWh。
 
@@ -101,7 +101,6 @@ BYD SDK (android.hardware.bydauto.*) ──► 只读字段 (dev, fid) ──►
 | 电池/充电类型 | 更多信息 / 充电助手 | 1009 | 876609592 | 5 | 枚举 | 实测 1（疑 LFP） |
 | 直冷状态（充电温控） | 充电助手 | 1009 | 1132462112 | 5 | 枚举 | `getChargeTempCtlState`，驻车 = 2 |
 | 温控在线信号 | 充电助手 | 1009 | 1132462114 | 5 | 0/1 | 驻车 = 0 |
-| 空调面板 12 项 | 更多信息 | — | 系统服务 `airconditioning` | — | — | `AirConditioningManager` 反射 |
 
 详细实测报告见 [`docs/bms_full_report.md`](docs/bms_full_report.md)；首轮/能耗/全量探测结果见 `docs/*.csv`。
 
@@ -112,7 +111,7 @@ BYD SDK (android.hardware.bydauto.*) ──► 只读字段 (dev, fid) ──►
 | 项目 | 状态 | 说明 |
 |---|---|---|
 | 电机转速 | ❌ 读不到 | 前/后电机转速、`getMotorSpeed` 等均返回 `-1.0` / `-10011`，本固件未在 SDK 暴露；v1.4 起已移除该卡片 |
-| 空调压缩机真实运行状态 | ❌ 读不到 | `AC_COMPRESSOR_MODE`、`AC_POWER_STATE`、`PTC` 等空调设备字段全部 `-10011`；只有面板"请求状态"（用户设定）可读，不代表压缩机实际运转或直冷是否工作 |
+| 空调状态 / 压缩机运行状态 | ❌ 读不到 | `AC_COMPRESSOR_MODE`、`AC_POWER_STATE`、`PTC` 等空调设备字段全部 `-10011`；系统服务 `electric_airconditioning` 仅系统应用可访问（SELinux 拒绝第三方 App），`AirConditioningManager` getter 只返回默认值 0 / 17℃，v1.6 起已从界面移除 |
 | 逐串单体电压数组 | ❌ 读不到 | 本固件只有最高/最低单体电压与串数，没有逐串字段 |
 | 空调 / 行驶能耗拆分 | ⚠️ 无法直接读 | 车机只给累计总电耗与实时整车功率；可按「驻车基线差分 + 功率积分」估算空调能耗（见 `docs/` 思路），行驶中空调部分需借助最近驻车标定，属近似值 |
 | 直冷状态枚举含义 | ⚠️ 待实车校准 | 0/1/2 按 SDK 常量 `OFF/ON/INVALID` 保守映射：0 关闭、1 温控（直冷/加热）工作中、2 待机/未触发；插枪快充时应观察是否变为 1 |
@@ -133,13 +132,13 @@ BYD SDK (android.hardware.bydauto.*) ──► 只读字段 (dev, fid) ──►
 │   ├── res/values/strings.xml
 │   └── src/com/bms/monitor/
 │       ├── BmsReader.java          BydPermissionContext + 反射 BYD SDK 读取字段
-│       ├── BmsData.java            字段表、1 秒采集、派生值、空调面板、充电采样
+│       ├── BmsData.java            字段表、1 秒采集、派生值、充电采样
 │       ├── MainActivity.java       主界面（5 卡片、长按拖拽换位、底部入口）
 │       ├── MoreActivity.java       更多信息页
 │       ├── ChargeStore.java        充电记录采样、积分统计、持久化
 │       ├── LineChartView.java      自绘双 Y 轴多曲线图
 │       └── ChargeActivity.java     充电助手页面
-├── apk/bms-monitor-v1.5.apk        已构建安装包
+├── apk/bms-monitor-v1.6.apk        已构建安装包
 ├── docs/                           实测报告、调研笔记、探测 CSV、界面截图
 ├── firmware/                       本固件 BYD 常量表（纯文本派生数据，无固件二进制）
 └── tools/                          ADB 只读探针 + vdex/cdex 解析与反汇编脚本
@@ -150,9 +149,9 @@ BYD SDK (android.hardware.bydauto.*) ──► 只读字段 (dev, fid) ──►
 | 文件 | 职责 |
 |---|---|
 | `BmsReader.java` | `BydPermissionContext` 放行 `BYDAUTO_*` 权限检查；反射 `BYDAutoStatisticDevice` 等设备类；按 `(tx, dev, fid)` 读取 `int`/`float`（IEEE754 位模式） |
-| `BmsData.java` | 全局单例数据仓库：字段表（`F[]`）、每秒刷新、`ok/val/txt/derivedTxt`、空调面板状态（12 项）、直冷状态、充电采样 |
+| `BmsData.java` | 全局单例数据仓库：字段表（`F[]`）、每秒刷新、`ok/val/txt/derivedTxt`、直冷状态、充电采样 |
 | `MainActivity.java` | 5 张卡片仪表盘、长按拖拽交换 + `SharedPreferences(bms_layout)` 布局持久化 |
-| `MoreActivity.java` | 双列详情页 + 空调状态分区 |
+| `MoreActivity.java` | 双列详情页（底部注明空调状态不可读） |
 | `ChargeStore.java` | 自动/手动起止判定、2 秒一点采样、电量积分、峰值/平均功率、写 `charge_last.csv` |
 | `LineChartView.java` | 多曲线、左右双 Y 轴、图例、网格、时间轴、末点高亮 |
 | `ChargeActivity.java` | 左栏实时状态 + 本次统计 + 开始/停止；右栏两幅曲线 |
