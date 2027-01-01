@@ -1,6 +1,7 @@
 package com.bms.monitor;
 
 import android.app.Activity;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -11,13 +12,16 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.CompoundButton;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.util.ArrayList;
 
-/** 更多信息页：三电明细。 */
+/** 更多信息页：设置菜单 + 三电明细。 */
 public class MoreActivity extends Activity {
 
     private static final int C_BG = Color.rgb(14, 17, 22);
@@ -120,6 +124,8 @@ public class MoreActivity extends Activity {
         };
         int[] derivedOrder = new int[]{BmsData.D_DIFF, BmsData.D_AVGV};
 
+        content.addView(buildSettings());
+
         content.addView(buildSection(fieldOrder, derivedOrder));
 
         TextView acNote = new TextView(this);
@@ -132,6 +138,64 @@ public class MoreActivity extends Activity {
         sv.addView(content, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         root.addView(sv, slp);
         return root;
+    }
+
+    /** 设置菜单：开机自动启动开关。 */
+    private View buildSettings() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(C_CARD);
+        bg.setCornerRadius(dp(12));
+        bg.setStroke(dp(1), C_BORDER);
+        box.setBackground(bg);
+        box.setPadding(dp(16), dp(10), dp(16), dp(10));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.bottomMargin = dp(10);
+        box.setLayoutParams(blp);
+
+        TextView st = new TextView(this);
+        st.setText("设置");
+        st.setTextColor(C_ACCENT);
+        st.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        st.setTypeface(Typeface.DEFAULT_BOLD);
+        box.addView(st);
+
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(4), 0, 0);
+
+        TextView lb = new TextView(this);
+        lb.setText("开机自动启动");
+        lb.setTextColor(C_WHITE);
+        lb.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+        row.addView(lb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        final Switch sw = new Switch(this);
+        sw.setChecked(AppSettings.bootAutoStart(this));
+        sw.setThumbTintList(ColorStateList.valueOf(C_ACCENT));
+        sw.setTrackTintList(ColorStateList.valueOf(C_BORDER));
+        sw.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
+            @Override
+            public void onCheckedChanged(CompoundButton buttonView, boolean isChecked) {
+                AppSettings.setBootAutoStart(MoreActivity.this, isChecked);
+                Toast.makeText(MoreActivity.this,
+                        isChecked ? "已开启：车机开机后自动打开三电监视器" : "已关闭开机自动启动",
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
+        row.addView(sw, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        box.addView(row);
+
+        TextView note = new TextView(this);
+        note.setText("开启后，车机每次启动完成会自动打开首页。若车机开启了「极速模式」，请同时在本应用加入其白名单，否则系统可能拦截自启。");
+        note.setTextColor(C_LABEL);
+        note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        note.setPadding(0, dp(2), 0, 0);
+        box.addView(note);
+
+        return box;
     }
 
     private View buildSection(int[] fieldOrder, int[] derivedOrder) {

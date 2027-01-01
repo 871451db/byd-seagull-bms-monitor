@@ -20,6 +20,7 @@ import android.widget.Toast;
 
 import java.util.Locale;
 
+/** 首页：电耗为主卡片（电流/电压/电池温度以小字置于电耗下方），时速为第二张卡片，两张卡片可长按拖拽交换。 */
 public class MainActivity extends Activity {
 
     private static final int C_BG = Color.rgb(14, 17, 22);
@@ -29,22 +30,26 @@ public class MainActivity extends Activity {
     private static final int C_LABEL = Color.rgb(154, 164, 178);
     private static final int C_WHITE = Color.rgb(240, 244, 250);
 
-    private static final int M_TEMP = 0, M_CURR = 1, M_VOLT = 2, M_KWH = 3, M_SPEED = 4;
-    private static final String[] M_LABEL = new String[]{"电池温度", "电流", "电压", "电耗", "时速"};
-    private static final String[] M_UNIT = new String[]{"℃", "A", "V", "kWh/100km", "km/h"};
+    private static final int M_KWH = 0, M_SPEED = 1;
+    private static final int CARD_COUNT = 2;
+    private static final String[] M_LABEL = new String[]{"电耗", "时速"};
+    private static final String[] M_UNIT = new String[]{"kWh/100km", "km/h"};
     private static final String PREF = "bms_layout", KEY_ORDER = "card_order";
 
     private static final class Card {
         View root;
         TextView label, value, unit, sub;
+        View smallBox;
+        final TextView[] sVal = new TextView[3];
+        TextView detail;
     }
 
     private BmsData data;
     private final Handler handler = new Handler();
     private TextView statusView;
-    private final Card[] cards = new Card[5];
-    private final View[] slotViews = new View[5];
-    private final int[] order = new int[]{0, 1, 2, 3, 4};
+    private final Card[] cards = new Card[CARD_COUNT];
+    private final View[] slotViews = new View[CARD_COUNT];
+    private final int[] order = new int[]{0, 1};
     private final int[] loc = new int[2];
     private int dragSlot = -1;
     private boolean hintShown = false;
@@ -79,24 +84,16 @@ public class MainActivity extends Activity {
         statusView.setGravity(Gravity.END);
         root.addView(statusView, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        // 卡片网格：上排 3 张，下排 2 张
+        // 上下两张主卡片：上=电耗（含小字小项），下=时速
         LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(LinearLayout.VERTICAL);
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         glp.topMargin = dp(4);
-
-        LinearLayout row1 = new LinearLayout(this);
-        row1.setOrientation(LinearLayout.HORIZONTAL);
-        for (int i = 0; i < 3; i++) row1.addView(makeSlot(i), slotLp(i));
-        grid.addView(row1, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-
-        LinearLayout row2 = new LinearLayout(this);
-        row2.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams r2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
-        r2.topMargin = dp(8);
-        for (int i = 3; i < 5; i++) row2.addView(makeSlot(i), slotLp(i));
-        grid.addView(row2, r2);
-
+        for (int i = 0; i < CARD_COUNT; i++) {
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+            if (i > 0) lp.topMargin = dp(8);
+            grid.addView(makeSlot(i), lp);
+        }
         root.addView(grid, glp);
 
         // 底部按钮：更多信息 / 充电助手
@@ -126,12 +123,6 @@ public class MainActivity extends Activity {
         return root;
     }
 
-    private LinearLayout.LayoutParams slotLp(int slot) {
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
-        lp.leftMargin = (slot % 3 == 0) ? 0 : dp(8);
-        return lp;
-    }
-
     private LinearLayout.LayoutParams btnLp(int leftMargin) {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(46), 1f);
         lp.leftMargin = dp(leftMargin);
@@ -143,7 +134,7 @@ public class MainActivity extends Activity {
         card.setOrientation(LinearLayout.VERTICAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
         card.setBackground(roundRect(C_CARD, C_BORDER, 14, 1));
-        card.setPadding(dp(16), dp(8), dp(16), dp(8));
+        card.setPadding(dp(22), dp(12), dp(22), dp(12));
 
         TextView l = new TextView(this);
         l.setText(M_LABEL[slot]);
@@ -159,7 +150,7 @@ public class MainActivity extends Activity {
         TextView v = new TextView(this);
         v.setText("—");
         v.setTextColor(C_WHITE);
-        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 42);
+        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 64);
         v.setTypeface(Typeface.DEFAULT_BOLD);
         v.setSingleLine(true);
         vrow.addView(v);
@@ -167,8 +158,8 @@ public class MainActivity extends Activity {
         TextView u = new TextView(this);
         u.setText(M_UNIT[slot]);
         u.setTextColor(C_ACCENT);
-        u.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        u.setPadding(dp(6), 0, 0, dp(6));
+        u.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        u.setPadding(dp(8), 0, 0, dp(9));
         vrow.addView(u);
 
         card.addView(vrow);
@@ -176,10 +167,60 @@ public class MainActivity extends Activity {
         TextView s = new TextView(this);
         s.setText(" ");
         s.setTextColor(C_LABEL);
-        s.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        s.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         s.setSingleLine(true);
         s.setPadding(0, dp(2), 0, 0);
         card.addView(s);
+
+        // 小项区（仅电耗卡片显示）：电流 / 电压 / 电池温度 以小字排在电耗下方
+        LinearLayout smallBox = new LinearLayout(this);
+        smallBox.setOrientation(LinearLayout.VERTICAL);
+        smallBox.setPadding(0, dp(8), 0, 0);
+
+        View divider = new View(this);
+        divider.setBackgroundColor(C_BORDER);
+        smallBox.addView(divider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+
+        LinearLayout srow = new LinearLayout(this);
+        srow.setOrientation(LinearLayout.HORIZONTAL);
+        srow.setPadding(0, dp(8), 0, 0);
+        String[] labels = new String[]{"电流", "电压", "电池温度"};
+        TextView[] svs = new TextView[3];
+        for (int i = 0; i < labels.length; i++) {
+            LinearLayout cell = new LinearLayout(this);
+            cell.setOrientation(LinearLayout.HORIZONTAL);
+            cell.setGravity(Gravity.CENTER_VERTICAL);
+
+            TextView sl = new TextView(this);
+            sl.setText(labels[i]);
+            sl.setTextColor(C_LABEL);
+            sl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            cell.addView(sl);
+
+            TextView sv = new TextView(this);
+            sv.setText("—");
+            sv.setTextColor(C_WHITE);
+            sv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+            sv.setTypeface(Typeface.DEFAULT_BOLD);
+            sv.setSingleLine(true);
+            sv.setPadding(dp(6), 0, 0, 0);
+            cell.addView(sv);
+
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+            srow.addView(cell, clp);
+            svs[i] = sv;
+        }
+        smallBox.addView(srow);
+
+        TextView detail = new TextView(this);
+        detail.setText(" ");
+        detail.setTextColor(C_LABEL);
+        detail.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        detail.setSingleLine(true);
+        detail.setPadding(0, dp(4), 0, 0);
+        smallBox.addView(detail);
+
+        card.addView(smallBox);
 
         Card c = new Card();
         c.root = card;
@@ -187,10 +228,13 @@ public class MainActivity extends Activity {
         c.value = v;
         c.unit = u;
         c.sub = s;
+        c.smallBox = smallBox;
+        for (int i = 0; i < 3; i++) c.sVal[i] = svs[i];
+        c.detail = detail;
         cards[slot] = c;
         slotViews[slot] = card;
 
-        // 长按进入拖拽，移动到其他卡片上松手即交换位置并保存
+        // 长按进入拖拽，移动到另一张卡片上松手即交换位置并保存
         card.setOnLongClickListener(new View.OnLongClickListener() {
             @Override
             public boolean onLongClick(View view) {
@@ -223,7 +267,7 @@ public class MainActivity extends Activity {
         applyHighlight();
         if (!hintShown) {
             hintShown = true;
-            Toast.makeText(this, "拖到目标卡片上松手即可交换位置", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, "拖到另一张卡片上松手即可交换位置", Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -265,25 +309,21 @@ public class MainActivity extends Activity {
         String s = sp.getString(KEY_ORDER, "");
         if (s.isEmpty()) return;
         String[] a = s.split(",");
-        if (a.length != 5) return;
-        boolean[] seen = new boolean[5];
-        int[] tmp = new int[5];
-        for (int i = 0; i < 5; i++) {
-            try {
-                int m = Integer.parseInt(a[i].trim());
-                if (m < 0 || m > 4 || seen[m]) return;
-                seen[m] = true;
-                tmp[i] = m;
-            } catch (Throwable t) {
-                return;
-            }
+        if (a.length != CARD_COUNT) return;
+        try {
+            int x = Integer.parseInt(a[0].trim());
+            int y = Integer.parseInt(a[1].trim());
+            if (x == y || x < 0 || y < 0 || x >= CARD_COUNT || y >= CARD_COUNT) return;
+            order[0] = x;
+            order[1] = y;
+        } catch (Throwable t) {
+            // 保留默认顺序
         }
-        System.arraycopy(tmp, 0, order, 0, 5);
     }
 
     private void saveOrder() {
         SharedPreferences.Editor ed = getSharedPreferences(PREF, MODE_PRIVATE).edit();
-        ed.putString(KEY_ORDER, order[0] + "," + order[1] + "," + order[2] + "," + order[3] + "," + order[4]);
+        ed.putString(KEY_ORDER, order[0] + "," + order[1]);
         ed.apply();
     }
 
@@ -342,56 +382,34 @@ public class MainActivity extends Activity {
     private void fillCard(Card c, int m) {
         c.label.setText(M_LABEL[m]);
         c.unit.setText(M_UNIT[m]);
-        switch (m) {
-            case M_TEMP:
-                if (data.ok[BmsData.I_TMAX]) {
-                    c.value.setText(String.format(Locale.US, "%.0f", data.val[BmsData.I_TMAX]));
-                    c.sub.setText("最低 " + fmtInt(BmsData.I_TMIN, "℃") + " · 平均 " + fmtInt(BmsData.I_TAVG, "℃"));
-                } else {
-                    c.value.setText("—");
-                    c.sub.setText("未读取到温度");
-                }
-                break;
-            case M_CURR:
-                if (data.ok[BmsData.I_CURR]) {
-                    c.value.setText(String.format(Locale.US, "%.2f", data.val[BmsData.I_CURR]));
-                    c.sub.setText("瞬时 " + data.txt[BmsData.I_INST_CURR]);
-                } else {
-                    c.value.setText("—");
-                    c.sub.setText("—");
-                }
-                break;
-            case M_VOLT:
-                if (data.ok[BmsData.I_PACK_V]) {
-                    c.value.setText(String.format(Locale.US, "%.0f", data.val[BmsData.I_PACK_V]));
-                    String vmax = data.ok[BmsData.I_VMAX] ? String.format(Locale.US, "%.3f", data.val[BmsData.I_VMAX]) : "—";
-                    String vmin = data.ok[BmsData.I_VMIN] ? String.format(Locale.US, "%.3f", data.val[BmsData.I_VMIN]) : "—";
-                    c.sub.setText("单体 " + vmax + " / " + vmin + " V");
-                } else {
-                    c.value.setText("—");
-                    c.sub.setText("—");
-                }
-                break;
-            case M_KWH:
-                if (data.derivedOk[BmsData.D_KWH100]) {
-                    c.value.setText(data.derivedTxt[BmsData.D_KWH100]);
-                    c.sub.setText("累计 " + data.txt[BmsData.I_KWH]);
-                } else {
-                    c.value.setText("—");
-                    c.sub.setText(data.ok[BmsData.I_KWH] ? "累计 " + data.txt[BmsData.I_KWH] : "—");
-                }
-                break;
-            case M_SPEED:
-                if (data.ok[BmsData.I_SPEED]) {
-                    c.value.setText(String.format(Locale.US, "%.0f", data.val[BmsData.I_SPEED]));
-                    c.sub.setText("实时车速");
-                } else {
-                    c.value.setText("—");
-                    c.sub.setText("本车固件未提供");
-                }
-                break;
-            default:
-                break;
+        if (m == M_KWH) {
+            c.smallBox.setVisibility(View.VISIBLE);
+            if (data.derivedOk[BmsData.D_KWH100]) {
+                c.value.setText(data.derivedTxt[BmsData.D_KWH100]);
+                c.sub.setText("累计 " + data.txt[BmsData.I_KWH]);
+            } else {
+                c.value.setText("—");
+                c.sub.setText(data.ok[BmsData.I_KWH] ? "累计 " + data.txt[BmsData.I_KWH] : "—");
+            }
+            // 小项：电流 / 电压 / 电池温度
+            c.sVal[0].setText(data.ok[BmsData.I_CURR] ? String.format(Locale.US, "%.2f A", data.val[BmsData.I_CURR]) : "—");
+            c.sVal[1].setText(data.ok[BmsData.I_PACK_V] ? String.format(Locale.US, "%.0f V", data.val[BmsData.I_PACK_V]) : "—");
+            c.sVal[2].setText(data.ok[BmsData.I_TMAX] ? String.format(Locale.US, "%.0f ℃", data.val[BmsData.I_TMAX]) : "—");
+            String detail = "瞬时 " + (data.ok[BmsData.I_INST_CURR] ? String.format(Locale.US, "%.2f A", data.val[BmsData.I_INST_CURR]) : "—")
+                    + " · 单体 " + (data.ok[BmsData.I_VMAX] ? String.format(Locale.US, "%.3f", data.val[BmsData.I_VMAX]) : "—")
+                    + " / " + (data.ok[BmsData.I_VMIN] ? String.format(Locale.US, "%.3f", data.val[BmsData.I_VMIN]) : "—") + " V"
+                    + " · 最低 " + fmtInt(BmsData.I_TMIN, "℃")
+                    + " · 平均 " + fmtInt(BmsData.I_TAVG, "℃");
+            c.detail.setText(detail);
+        } else if (m == M_SPEED) {
+            c.smallBox.setVisibility(View.GONE);
+            if (data.ok[BmsData.I_SPEED]) {
+                c.value.setText(String.format(Locale.US, "%.0f", data.val[BmsData.I_SPEED]));
+                c.sub.setText("实时车速");
+            } else {
+                c.value.setText("—");
+                c.sub.setText("本车固件未提供");
+            }
         }
     }
 

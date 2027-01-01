@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.bms.monitor"
-    android:versionCode="8"
-    android:versionName="1.6">
+    android:versionCode="9"
+    android:versionName="1.7">
 
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28" />
 
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.BYDAUTO_POWER_GET" />
     <uses-permission android:name="android.permission.BYDAUTO_STATISTIC_GET" />
     <uses-permission android:name="android.permission.BYDAUTO_CHARGING_GET" />
@@ -43,5 +44,15 @@
             android:name=".ChargeActivity"
             android:exported="false"
             android:screenOrientation="landscape" />
+
+        <receiver
+            android:name=".BootReceiver"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

@@ -6,24 +6,27 @@
 > 全部实现只读（`get` / `getDouble` 与 `autoservice` tx5/tx7），不含任何写车辆参数、解锁、CAN 注入或改装功能。
 > 本项目与比亚迪（BYD）官方无关，仅供个人车辆数据读取与技术研究使用。
 
-![主界面](docs/images/ui_v14_main_final.png)
+![主界面](docs/images/ui_v17_home.png)
 
-| 更多信息 | 充电助手（曲线记录） | 充电助手（直冷状态） |
+| 更多信息（含设置菜单） | 充电助手（曲线记录） | 充电助手（直冷状态） |
 |---|---|---|
-| ![](docs/images/ui_v7_more.png) | ![](docs/images/ui_v12_charge_rec.png) | ![](docs/images/ui_v15_charge_cool.png) |
+| ![](docs/images/ui_v17_more.png) | ![](docs/images/ui_v12_charge_rec.png) | ![](docs/images/ui_v15_charge_cool.png) |
 
 ---
 
-## 一、功能特性（v1.5）
+## 一、功能特性（v1.7）
 
-### 1. 主界面 · 5 张卡片仪表盘
-- **电池温度**（最高 / 最低 / 平均单体温度）、**电流**（瞬时电流）、**电压**（总压 + 单体最高/最低）、**电耗**（百公里电耗 + 累计电耗）、**时速**；
+### 1. 主界面 · 电耗主卡片 + 时速卡片
+- **电耗主卡片**：大号显示百公里电耗（kWh/100km）与累计电耗；**电流、电压、电池温度以小字排在电耗下方**，并附瞬时电流、单体最高/最低电压、最低/平均温度一行小字明细；
+- **时速卡片**：大号显示实时车速（km/h）；
 - 每秒自动刷新；右上角仅保留小字更新时间；
-- **长按卡片约 0.5 秒进入拖拽**，拖到另一张卡片上即交换位置，松手保存布局（重启保持）；
+- **长按卡片进入拖拽**，两张卡片可上下互换位置，松手保存布局（重启保持）；
 - 底部两个入口：**更多信息 ›**、**充电助手 ⚡**。
 
 ### 2. 更多信息页
-双列列出其余读数：SOC、续航、SoH、单体最高/最低电压、压差、平均单体电压、电芯串联数、温度探针数、绝缘电阻、前电机/逆变器温度与电流、后电机占位提示、12V 电压、总里程、挡位、充电枪状态、BMS 状态、电池/充电类型。空调状态因系统权限限制无法读取，页面底部有说明。
+- 顶部为**设置菜单**：**开机自动启动** 开关。开启后（`BOOT_COMPLETED` 广播触发）每次车机启动完成自动打开首页；
+  - 注意：本车机「极速模式」（Turbo Mode）会强杀白名单外的后台应用，并在系统层面对其跳过 manifest 广播接收器（logcat `ssc_skip receiver`）。请打开车机「极速模式 → 白名单」勾选 **三电监视器**，否则自启会被系统拦截；
+- 下方双列列出其余读数：SOC、续航、SoH、单体最高/最低电压、压差、平均单体电压、电芯串联数、温度探针数、绝缘电阻、前电机/逆变器温度与电流、后电机占位提示、12V 电压、总里程、挡位、充电枪状态、BMS 状态、电池/充电类型。空调状态因系统权限限制无法读取，页面底部有说明。
 
 ### 3. 充电助手
 - 当前状态：充电枪状态、BMS 状态、电池/充电类型、SOC、电池温度、总电压、电流、充电功率（`|U×I|`）、**直冷状态（电池温控）**、**温控在线信号**；
@@ -38,8 +41,8 @@
 
 ## 二、安装与使用
 
-- **安装包**：下载 [`apk/bms-monitor-v1.5.apk`](apk/bms-monitor-v1.5.apk)（约 37 KB，minSdk 26 / targetSdk 28）；
-- **USB 安装**：`adb install -r apk/bms-monitor-v1.5.apk`
+- **安装包**：下载 [`apk/bms-monitor-v1.7.apk`](apk/bms-monitor-v1.7.apk)（约 37 KB，minSdk 26 / targetSdk 28）；
+- **USB 安装**：`adb install -r apk/bms-monitor-v1.7.apk`
 - **或 U 盘拷贝**到车机后点击安装（需允许未知来源应用）；
 - 打开即用，**不申请任何网络权限**，所有数据只在本机读取与展示，充电记录存在应用私有目录。
 
@@ -133,12 +136,14 @@ BYD SDK (android.hardware.bydauto.*) ──► 只读字段 (dev, fid) ──►
 │   └── src/com/bms/monitor/
 │       ├── BmsReader.java          BydPermissionContext + 反射 BYD SDK 读取字段
 │       ├── BmsData.java            字段表、1 秒采集、派生值、充电采样
-│       ├── MainActivity.java       主界面（5 卡片、长按拖拽换位、底部入口）
-│       ├── MoreActivity.java       更多信息页
+│       ├── MainActivity.java       主界面（电耗主卡片+小字小项、时速卡片、长按拖拽换位、底部入口）
+│       ├── MoreActivity.java       更多信息页（设置菜单：开机自动启动 + 双列三电明细）
+│       ├── AppSettings.java        设置持久化（bms_settings：boot_autostart）
+│       ├── BootReceiver.java       开机广播接收器（BOOT_COMPLETED / QUICKBOOT_POWERON）
 │       ├── ChargeStore.java        充电记录采样、积分统计、持久化
 │       ├── LineChartView.java      自绘双 Y 轴多曲线图
 │       └── ChargeActivity.java     充电助手页面
-├── apk/bms-monitor-v1.6.apk        已构建安装包
+├── apk/bms-monitor-v1.7.apk        已构建安装包
 ├── docs/                           实测报告、调研笔记、探测 CSV、界面截图
 ├── firmware/                       本固件 BYD 常量表（纯文本派生数据，无固件二进制）
 └── tools/                          ADB 只读探针 + vdex/cdex 解析与反汇编脚本
@@ -150,8 +155,10 @@ BYD SDK (android.hardware.bydauto.*) ──► 只读字段 (dev, fid) ──►
 |---|---|
 | `BmsReader.java` | `BydPermissionContext` 放行 `BYDAUTO_*` 权限检查；反射 `BYDAutoStatisticDevice` 等设备类；按 `(tx, dev, fid)` 读取 `int`/`float`（IEEE754 位模式） |
 | `BmsData.java` | 全局单例数据仓库：字段表（`F[]`）、每秒刷新、`ok/val/txt/derivedTxt`、直冷状态、充电采样 |
-| `MainActivity.java` | 5 张卡片仪表盘、长按拖拽交换 + `SharedPreferences(bms_layout)` 布局持久化 |
-| `MoreActivity.java` | 双列详情页（底部注明空调状态不可读） |
+| `MainActivity.java` | 电耗主卡片（下方小字：电流/电压/电池温度 + 明细行）+ 时速卡片，长按拖拽交换 + `SharedPreferences(bms_layout)` 布局持久化 |
+| `MoreActivity.java` | 设置菜单（开机自动启动开关）+ 双列详情页（底部注明空调状态不可读） |
+| `AppSettings.java` | 设置持久化（`bms_settings` / `boot_autostart`） |
+| `BootReceiver.java` | 开机广播触发，按设置自动启动 `MainActivity` |
 | `ChargeStore.java` | 自动/手动起止判定、2 秒一点采样、电量积分、峰值/平均功率、写 `charge_last.csv` |
 | `LineChartView.java` | 多曲线、左右双 Y 轴、图例、网格、时间轴、末点高亮 |
 | `ChargeActivity.java` | 左栏实时状态 + 本次统计 + 开始/停止；右栏两幅曲线 |
@@ -172,7 +179,7 @@ app/toolchain/plat/android-13/android.jar   或设置环境变量 ANDROID_PLATFO
 ```powershell
 cd app
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
-# 输出: apk\bms-monitor-v1.5.apk
+# 输出: apk\bms-monitor-v1.7.apk
 ```
 
 修改版本号：编辑 `AndroidManifest.xml` 的 `versionCode/versionName` 与 `build.ps1` 的 `-OutName`。
